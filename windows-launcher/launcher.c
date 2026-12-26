@@ -173,6 +173,8 @@ static int find_existing_python(const char *base, char *prefix, size_t prefix_si
     return 0;
 }
 
+static int run_command(char *cmdline); /* ниже, через CreateProcess без cmd.exe */
+
 static int install_python(const char *base, char *prefix, size_t prefix_size) {
     char installer[MAX_PATH * 2];
     char cmd[4096];
@@ -188,14 +190,43 @@ static int install_python(const char *base, char *prefix, size_t prefix_size) {
         printf("Downloaded. Installing for current user (quiet, no admin)...\n");
     }
     snprintf(cmd, sizeof(cmd), "\"%s\" /quiet InstallAllUsers=0 Include_test=0 PrependPath=1", installer);
-    { char tmp[1200]; snprintf(tmp, sizeof(tmp), "launching python program: %.1100s", cmd); log_line(tmp); }
-    int rc = system(cmd);
+    { char tmp[1200]; snprintf(tmp, sizeof(tmp), "launching installer: %.1100s", cmd); log_line(tmp); }
+    int rc = run_command(cmd);
     log_line("python program finished");
     if (rc != 0) {
         printf("Installer returned code %d.\n", rc);
         return 0;
     }
     return find_existing_python(base, prefix, prefix_size);
+}
+
+/* Запуск дочернего процесса напрямую (НЕ через system/cmd.exe):
+   cmd.exe ломает командную строку с двумя путями в кавычках
+   ("py.exe" -3 "C:\Users\<кириллица>\...py") -> "Синтаксическая ошибка в имени файла...". */
+static int run_command(char *cmdline) {
+    char *copy = (char *)malloc(strlen(cmdline) + 1);
+    if (!copy) return -1;
+    strcpy(copy, cmdline);
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessA(NULL, copy, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        printf("CreateProcess failed, error %lu\n", (unsigned long)GetLastError());
+        free(copy);
+        return -1;
+    }
+    free(copy);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return (int)exit_code;
 }
 
 static int launcher_main(int argc, char **argv) {
@@ -243,7 +274,9 @@ static int launcher_main(int argc, char **argv) {
         strncat(cmd, argv[i], sizeof(cmd) - strlen(cmd) - 1);
         strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
     }
-    int rc = system(cmd);
+    { char tmp[1200]; snprintf(tmp, sizeof(tmp), "launching python program: %.1100s", cmd); log_line(tmp); }
+    int rc = run_command(cmd);
+    log_line("python program finished");
     if (rc != 0) {
         printf("\nProgram exited with code %d.\n", rc);
         printf("Screenshot this window if it happens again and send it.\n");
