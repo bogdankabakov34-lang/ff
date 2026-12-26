@@ -12,12 +12,12 @@
 #   ALGO=ETHASH|ETCHASH|KAWPOW|KASPA   (по умолчанию ETHASH)
 #   POOL_HOST=ethash.infinityton.com:4444 (по умолчанию зависит от ALGO)
 #   AGENT_TOKEN=...                    (токен агента; укажите тот же в панели)
-#   LOLMINER_VER=1.93
+#   LOLMINER_VER=1.98a
 set -euo pipefail
 
 ALGO="${ALGO:-ETHASH}"
 WORKER="${WORKER:-rig1}"
-LOLMINER_VER="${LOLMINER_VER:-1.93}"
+LOLMINER_VER="${LOLMINER_VER:-1.98a}"
 POOL_USER="${POOL_USER:?Задайте POOL_USER — username из Telegram-бота @infiniteTON_bot}"
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR"

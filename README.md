@@ -41,7 +41,7 @@ GRM на PoW-гиверах больше не майнится (завершен
 # Etchash:  etchash.infinityton.com:4445   KawPoW: kawpow.infinityton.com:4446   kHeavyHash: kheavyhash.infinityton.com:4447
 ```
 
-3. Или одной командой на GPU (скачает lolMiner 1.93, запустит агента и майнер): `agent/setup-and-mine.sh` — см. Шаг 2.
+3. Или одной командой на GPU (скачает lolMiner 1.98a, запустит агента и майнер): `agent/setup-and-mine.sh` — см. Шаг 2.
 
 ### Шаг 2 — агент на GPU (`agent/miner-agent.py`)
 

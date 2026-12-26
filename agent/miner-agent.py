@@ -101,9 +101,12 @@ def start_miner(cmd: str):
     with state["lock"]:
         if state["proc"] and state["proc"].poll() is None:
             return {"ok": True, "already": True}
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    # В репозитории агент лежит в agent/, а setup-скрипт кладёт lolMiner в корень репозитория
+    cwd = os.path.dirname(script_dir) if os.path.basename(script_dir) == "agent" else script_dir
     proc = subprocess.Popen(
         shlex.split(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, bufsize=1, cwd=os.path.dirname(os.path.abspath(__file__)) or ".",
+        text=True, bufsize=1, cwd=cwd or ".",
     )
     with state["lock"]:
         state["proc"] = proc

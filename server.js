@@ -30,7 +30,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 
 const MIN_WITHDRAW = 0;               // минимума вывода в панели НЕТ: любая сумма > 0 (до 9 знаков jetton)
 const GRM_JETTON_MASTER = 'EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O'; // GRM jetton (gramcoin.org / Tonscan)
-const LOLMINER_VER = '1.93';
+const LOLMINER_VER = '1.98a';
 const LOLMINER_LINUX_URL = `https://github.com/Lolliedieb/lolMiner-releases/releases/download/${LOLMINER_VER}/lolMiner_v${LOLMINER_VER}_Lin64.tar.gz`;
 const YIELD_PER_MHS_SEC = 0.000008;   // GRAM за (1 MH/s * 1 c) при реальном майнинге (оценка, x1)
 const TICK_MS = 1000;
