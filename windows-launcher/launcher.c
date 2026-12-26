@@ -48,6 +48,51 @@ static void base_dir(char *out, size_t out_size) {
     snprintf(out, out_size, "%s\\.gram-miner", home);
 }
 
+static char g_log_path[MAX_PATH * 2] = {0};
+
+/* Лог шагов лаунчера: если окно закрылось — файл рядом с exe покажет, где именно. */
+static void log_line(const char *msg) {
+    if (!g_log_path[0]) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    FILE *f = fopen(g_log_path, "a");
+    if (!f) return;
+    fprintf(f, "%02d:%02d:%02d  %s\n", st.wHour, st.wMinute, st.wSecond, msg);
+    fclose(f);
+}
+
+static void init_log(void) {
+    char exe[MAX_PATH * 2];
+    DWORD n = GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (n > 0 && n < sizeof(exe)) {
+        char *slash = strrchr(exe, '\\');
+        if (slash) {
+            *slash = 0;
+            snprintf(g_log_path, sizeof(g_log_path), "%s\\GRAM-Miner-debug.log", exe);
+            FILE *f = fopen(g_log_path, "a");
+            if (f) { fclose(f); return; }
+        }
+    }
+    char base[MAX_PATH * 2];
+    base_dir(base, sizeof(base));
+    ensure_dir(base);
+    snprintf(g_log_path, sizeof(g_log_path), "%s\\launcher.log", base);
+}
+
+static LONG WINAPI unhandled_filter(EXCEPTION_POINTERS *ep) {
+    char buf[512];
+    DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+    void *addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : NULL;
+    snprintf(buf, sizeof(buf), "CRASH code=0x%08lx addr=%p", (unsigned long)code, addr);
+    log_line(buf);
+    MessageBoxA(NULL,
+        "GRAM Miner launcher crashed.\n\n"
+        "Open GRAM-Miner-debug.log next to the exe (Downloads folder)\n"
+        "and send a screenshot of its contents.",
+        "GRAM Miner OneClick", MB_OK | MB_ICONERROR);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 static int write_embedded_script(const char *script_path) {
     char dir[MAX_PATH * 2];
     snprintf(dir, sizeof(dir), "%s", script_path);
@@ -143,7 +188,9 @@ static int install_python(const char *base, char *prefix, size_t prefix_size) {
         printf("Downloaded. Installing for current user (quiet, no admin)...\n");
     }
     snprintf(cmd, sizeof(cmd), "\"%s\" /quiet InstallAllUsers=0 Include_test=0 PrependPath=1", installer);
+    { char tmp[1200]; snprintf(tmp, sizeof(tmp), "launching python program: %.1100s", cmd); log_line(tmp); }
     int rc = system(cmd);
+    log_line("python program finished");
     if (rc != 0) {
         printf("Installer returned code %d.\n", rc);
         return 0;
@@ -151,7 +198,7 @@ static int install_python(const char *base, char *prefix, size_t prefix_size) {
     return find_existing_python(base, prefix, prefix_size);
 }
 
-int main(int argc, char **argv) {
+static int launcher_main(int argc, char **argv) {
     char base[MAX_PATH * 2];
     char script[MAX_PATH * 2];
     char prefix[1024];
@@ -163,6 +210,7 @@ int main(int argc, char **argv) {
     snprintf(script, sizeof(script), "%s\\GRAM-Miner-OneClick.py", base);
 
     printf("GRAM Miner OneClick launcher\n");
+    log_line("launcher start");
     printf("Extracting embedded program to %s\n", script);
     if (!write_embedded_script(script)) {
         printf("ERROR: cannot write program file. Check folder permissions.\n");
@@ -170,6 +218,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    log_line("embedded script written ok");
     if (!find_existing_python(base, prefix, sizeof(prefix))) {
         if (!install_python(base, prefix, sizeof(prefix))) {
             printf("\nPython was not installed automatically.\n");
@@ -181,6 +230,7 @@ int main(int argc, char **argv) {
         }
     }
     printf("Using Python: %s\n\n", prefix);
+    log_line(prefix);
 
     int no_pause = 0;
     for (int i = 1; i < argc; i++) {
@@ -202,4 +252,24 @@ int main(int argc, char **argv) {
        Пауза оставляет окно открытым; автоматике — флаг --no-pause. */
     if (!no_pause) system("pause");
     return rc == -1 ? 1 : rc;
+}
+
+int main(int argc, char **argv) {
+    init_log();
+    log_line("=== launcher process start ===");
+    SetUnhandledExceptionFilter(unhandled_filter);
+    int rc = launcher_main(argc, argv);
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "launcher exit code %d", rc);
+    log_line(tmp);
+    if (rc != 0) {
+        char msg[1024];
+        snprintf(msg, sizeof(msg),
+            "GRAM Miner exited with code %d.\n\n"
+            "Details are written to:\n%s\n\n"
+            "Send a screenshot of this window (or open that log with Notepad).",
+            rc, g_log_path[0] ? g_log_path : "(log unavailable)");
+        MessageBoxA(NULL, msg, "GRAM Miner OneClick", MB_OK | MB_ICONERROR);
+    }
+    return rc;
 }

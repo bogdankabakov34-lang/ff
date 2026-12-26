@@ -47,7 +47,7 @@ def main():
 
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [str(zig), "cc", "-target", "x86_64-windows-gnu", "-O2", "-s",
+    cmd = [str(zig), "cc", "-target", "x86_64-windows-gnu", "-O2", "-s", "-static",
            "-o", str(out), str(HERE / "launcher.c"),
            "-lurlmon", "-lshell32", "-lole32"]
     print("+ " + " ".join(cmd))
