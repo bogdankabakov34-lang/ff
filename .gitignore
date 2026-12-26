@@ -3,3 +3,5 @@ data/
 *.log
 .env
 __pycache__/
+dist/
+windows-launcher/script_bytes.h
