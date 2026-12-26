@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <conio.h>
 #include "script_bytes.h" /* генерируется build-exe.py из ../GRAM-Miner-OneClick.py */
 
 #define PYTHON_INSTALLER_URL "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe"
@@ -108,15 +109,48 @@ static int write_embedded_script(const char *script_path) {
 /* Проверяет, что кандидат — настоящий рабочий Python, а не заглушка WindowsApps
    (Microsoft Store stub: файл есть, но мгновенно завершается/открывает Store)
    и не "py launcher без установленного Python" (ошибка "No installed Python found"). */
+static int pause_console(void) {
+    printf("\nPress any key to close . . . ");
+    fflush(stdout);
+    return _getch();
+}
+
+/* Проверка кандидата: запуск через CreateProcess с перехватом stdout (без cmd.exe). */
 static int probe_python(const char *prefix) {
-    char cmd[4096];
+    SECURITY_ATTRIBUTES sa;
+    HANDLE read_end = NULL, write_end = NULL;
+    char cmdline[4096];
     char buf[256] = {0};
-    snprintf(cmd, sizeof(cmd), "%s --version", prefix);
-    FILE *f = _popen(cmd, "r");
-    if (!f) return 0;
-    char *line = fgets(buf, sizeof(buf), f);
-    int rc = _pclose(f);
-    return line && rc == 0 && strncmp(buf, "Python", 6) == 0;
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = NULL;
+    sa.bInheritHandle = TRUE;
+    if (!CreatePipe(&read_end, &write_end, &sa, 0)) return 0;
+    SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = write_end;
+    si.hStdError = write_end;
+    snprintf(cmdline, sizeof(cmdline), "%s --version", prefix);
+    char *copy = (char *)malloc(strlen(cmdline) + 1);
+    if (!copy) { CloseHandle(read_end); CloseHandle(write_end); return 0; }
+    strcpy(copy, cmdline);
+    BOOL ok = CreateProcessA(NULL, copy, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    free(copy);
+    CloseHandle(write_end);
+    if (!ok) { CloseHandle(read_end); return 0; }
+    DWORD got = 0;
+    ReadFile(read_end, buf, sizeof(buf) - 1, &got, NULL);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(read_end);
+    return exit_code == 0 && got >= 6 && strncmp(buf, "Python", 6) == 0;
 }
 
 static int try_prefix(const char *candidate, char *prefix, size_t prefix_size) {
@@ -240,12 +274,12 @@ static int launcher_main(int argc, char **argv) {
     ensure_dir(base);
     snprintf(script, sizeof(script), "%s\\GRAM-Miner-OneClick.py", base);
 
-    printf("GRAM Miner OneClick launcher\n");
+    printf("GRAM Miner OneClick launcher v1.0.3\n");
     log_line("launcher start");
     printf("Extracting embedded program to %s\n", script);
     if (!write_embedded_script(script)) {
         printf("ERROR: cannot write program file. Check folder permissions.\n");
-        system("pause");
+        pause_console();
         return 1;
     }
 
@@ -256,7 +290,7 @@ static int launcher_main(int argc, char **argv) {
             printf("Install Python 3.11+ manually: https://www.python.org/downloads/\n");
             printf("IMPORTANT: tick \"Add python.exe to PATH\" during setup, then run this exe again.\n");
             ShellExecuteA(NULL, "open", "https://www.python.org/downloads/", NULL, NULL, SW_SHOWNORMAL);
-            system("pause");
+            pause_console();
             return 1;
         }
     }
@@ -283,7 +317,7 @@ static int launcher_main(int argc, char **argv) {
     }
     /* При двойном клике консоль иначе закрывается сразу — ошибка не видна.
        Пауза оставляет окно открытым; автоматике — флаг --no-pause. */
-    if (!no_pause) system("pause");
+    if (!no_pause) pause_console();
     return rc == -1 ? 1 : rc;
 }
 
