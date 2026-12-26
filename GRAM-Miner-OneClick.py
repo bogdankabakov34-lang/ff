@@ -69,6 +69,7 @@ def default_config():
         "wallet": "",
         "poolUser": "",
         "worker": "rig1",
+        "poolHost": "",  # необязательно: "IP:порт" пула напрямую (обход DNS-проблем), пусто = INF_POOLS[algo]
         "algo": "ETHASH",
         "token": secrets.token_urlsafe(24),
         "host": "127.0.0.1",
@@ -242,6 +243,7 @@ def install_lolminer(cfg):
 
 # ------------------------------------------------------------ майнер
 HASH_RE = re.compile(r"([\d.]+)\s*(GH/s|MH/s|KH/s|TH/s|H/s)", re.I)
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # lolMiner красит лог ANSI-цветами — в панели они не нужны
 UNIT_DIV = {"th/s": 1e6, "gh/s": 1e3, "mh/s": 1.0, "kh/s": 1e-3, "h/s": 1e-6}
 
 
@@ -258,6 +260,7 @@ class Miner:
 
     def build_cmd(self):
         cfg = self.cfg
+        pool = cfg.get("poolHost") or INF_POOLS.get(cfg.get("algo") or "ETHASH", INF_POOLS["ETHASH"])
         if cfg.get("minerCmd"):
             cmd = (cfg["minerCmd"]
                    .replace("{miner}", cfg.get("minerPath") or "lolMiner")
@@ -265,17 +268,17 @@ class Miner:
                    .replace("{worker}", cfg.get("worker") or "rig1")
                    .replace("{wallet}", cfg.get("wallet") or "")
                    .replace("{algo}", cfg.get("algo") or "ETHASH")
-                   .replace("{pool}", INF_POOLS.get(cfg.get("algo", "ETHASH"), "")))
+                   .replace("{pool}", pool))
             return shlex.split(cmd, posix=(platform.system() != "Windows"))
         binary = cfg.get("minerPath") or str(MINER_DIR / ("lolMiner.exe" if platform.system() == "Windows" else "lolMiner"))
         user = f"{cfg.get('poolUser')}.{cfg.get('worker') or 'rig1'}"
         return [binary, "--algo", cfg.get("algo") or "ETHASH", "--pool",
-                INF_POOLS.get(cfg.get("algo") or "ETHASH", INF_POOLS["ETHASH"]),
+                pool,
                 "--user", user, "--pass", "x"]
 
     def _reader(self, proc):
         for line in proc.stdout:
-            line = line.rstrip()
+            line = ANSI_RE.sub("", line.rstrip())
             low = line.lower()
             with self.lock:
                 self.log.append(line)
@@ -371,6 +374,7 @@ class Miner:
                 "poolUser": self.cfg.get("poolUser") or "",
                 "worker": self.cfg.get("worker") or "rig1",
                 "algo": self.cfg.get("algo") or "ETHASH",
+                "poolHost": self.cfg.get("poolHost") or "",
                 "logTail": self.log[-20:],
             }
 
@@ -409,7 +413,8 @@ big{font-size:28px;font-weight:800} .muted{color:#93a4c3;font-size:13px}
 <label>Worker <input id="worker" size="10" value="__WORKER__"></label>
 <label>Алгоритм <select id="algo">
 <option>ETHASH</option><option>ETCHASH</option><option>KAWPOW</option><option>KASPA</option>
-</select></label><br>
+</select></label>
+<label>Хост пула (пусто = авто; IP:порт — если DNS не резолвит домен) <input id="poolHost" value="__POOLHOST__" placeholder="1.2.3.4:4444"></label><br>
 <button id="save">💾 Сохранить и перезапустить майнер</button>
 <p class="muted">⛔ Сюда вводится только публичный адрес. Seed-фразу не вводите никуда.
 Username получают в https://t.me/infiniteTON_bot (GPU rig → ETHW ethash → ваш адрес выплат).</p>
@@ -423,7 +428,7 @@ async function api(p,o={}){const r=await fetch(p,{headers:H,...o});const d=await
 $("algo").value="__ALGO__";
 $("start").onclick=async()=>{try{const d=await api("/api/start",{method:"POST"});$("msg").textContent="Майнер запущен: "+(d.cmd||"")}catch(e){$("msg").textContent="⛔ "+e.message}};
 $("stop").onclick=async()=>{await api("/api/stop",{method:"POST"});$("msg").textContent="Остановлено"};
-$("save").onclick=async()=>{try{await api("/api/settings",{method:"POST",body:JSON.stringify({wallet:$("wallet").value.trim(),poolUser:$("poolUser").value.trim(),worker:$("worker").value.trim()||"rig1",algo:$("algo").value})});$("msg").textContent="✅ Сохранено"}catch(e){$("msg").textContent="⛔ "+e.message}};
+$("save").onclick=async()=>{try{await api("/api/settings",{method:"POST",body:JSON.stringify({wallet:$("wallet").value.trim(),poolUser:$("poolUser").value.trim(),worker:$("worker").value.trim()||"rig1",algo:$("algo").value,poolHost:$("poolHost").value.trim()})});$("msg").textContent="✅ Сохранено"}catch(e){$("msg").textContent="⛔ "+e.message}};
 async function tick(){try{const s=await api("/api/stats");$("hr").textContent=s.hashrateMHs;$("st").textContent=s.minerRunning?"● MINING":"○ остановлен";
 $("info").textContent=`${s.gpuName} · ${s.tempC}°C · ${s.powerW} W · шаров ${s.sharesAccepted}/${s.sharesRejected}`;
 $("earn").textContent=`Оценка начислений пула: ${s.estimatedGram} GRAM · кошелёк ${s.wallet||"—"} · user ${s.poolUser||"—"}.${s.worker} · ${s.algo}`;
@@ -463,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
                     .replace("__TOKEN__", html.escape(cfg.get("token") or "", quote=True))
                     .replace("__WALLET__", html.escape(cfg.get("wallet") or "", quote=True))
                     .replace("__POOLUSER__", html.escape(cfg.get("poolUser") or "", quote=True))
+                    .replace("__POOLHOST__", html.escape(cfg.get("poolHost") or "", quote=True))
                     .replace("__WORKER__", html.escape(cfg.get("worker") or "rig1", quote=True))
                     .replace("__ALGO__", html.escape(cfg.get("algo") or "ETHASH", quote=True)))
             data = page.encode()
@@ -506,6 +512,11 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["poolUser"] = pu
             if b.get("worker"):
                 cfg["worker"] = str(b["worker"]).strip()[:40] or "rig1"
+            if b.get("poolHost") is not None:
+                ph = str(b["poolHost"]).strip()
+                if ph and not re.fullmatch(r"[A-Za-z0-9.\-]+:\d{1,5}", ph):
+                    return self._json(400, {"error": "Хост пула: формат домен:порт или IP:порт, например 1.2.3.4:4444"})
+                cfg["poolHost"] = ph
             if b.get("algo") in INF_POOLS:
                 cfg["algo"] = b["algo"]
             save_config(cfg)
@@ -533,6 +544,7 @@ def main():
     ap.add_argument("--pool-user", default="", help="Username из Telegram-бота InfinityTON)")
     ap.add_argument("--worker", default="", help="Имя воркера (по умолчанию rig1)")
     ap.add_argument("--algo", default="", choices=list(INF_POOLS), help="Алгоритм (по умолчанию ETHASH)")
+    ap.add_argument("--pool-host", default="", help="Хост пула IP:порт напрямую (обход DNS), напр. 203.0.113.7:4444")
     ap.add_argument("--host", default="", help="Адрес привязки панели (по умолчанию 127.0.0.1)")
     ap.add_argument("--port", type=int, default=0, help="Порт панели (по умолчанию 3000)")
     ap.add_argument("--token", default="", help="Секретный токен агента (по умолчанию сгенерируется и сохранится)")
@@ -556,6 +568,8 @@ def main():
         cfg["worker"] = args.worker.strip()
     if args.algo:
         cfg["algo"] = args.algo
+    if getattr(args, "pool_host", ""):
+        cfg["poolHost"] = args.pool_host.strip()
     if args.host:
         cfg["host"] = args.host
     if args.port:
