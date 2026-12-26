@@ -259,21 +259,27 @@ function publicState() {
     payouts: store.payouts.slice(0, 50),
     events: store.events.slice(0, 40),
     history: store.history,
-    pools: POOLS.map(p => ({ id: p.id, name: p.name, url: p.url, note: p.note, archived: p.id === 'gram-pool' })),
+    pools: POOLS.map(p => ({ id: p.id, name: p.name, url: p.url, note: p.note, archived: !!p.archived })),
   };
 }
 
 /* ---------------- пулы и команды майнера ---------------- */
 const POOLS = [
+  { id: 'etc-2miners', name: '2Miners · ETC — прямой пул (ETCHASH)', url: 'https://2miners.com/etc-mining-pool',
+    note: 'Рабочий сейчас прямой пул: выплаты в ETC каждые 2 часа от 0.1 ETC на ваш 0x-адрес, регистрация не нужна. Юзер майнера = ваш ETC-адрес (0x…). Подходит для удалённого GPU (Colab/Kaggle/VPS) и своего ПК.' },
+  { id: 'ethw-2miners', name: '2Miners · ETHW — прямой пул (ETHASH)', url: 'https://2miners.com/ethw-mining-pool',
+    note: 'Прямой пул ETHW: выплаты в ETHW от 0.1 ETHW на ваш 0x-адрес. Юзер майнера = ваш ETHW-адрес (0x…). Пул маленький — следите за новостями.' },
+  { id: 'rvn-2miners', name: '2Miners · RVN — прямой пул (KAWPOW)', url: 'https://2miners.com/rvn-mining-pool',
+    note: 'Прямой пул RVN: выплаты в RVN от 10 RVN на ваш R-адрес. Юзер майнера = ваш RVN-адрес.' },
   { id: 'inf-ethash', name: 'InfinityTON · Ethash (ETHW → GRAM)', url: 'https://infinityton.com',
-    note: 'Реальный заработок GRAM: хэши Ethash пул конвертирует в GRAM. Регистрация и баланс — Telegram-бот @infiniteTON_bot, там же кошелёк для выплат. Юзер для майнера = username из бота, не адрес кошелька.' },
+    note: '⚠ Сейчас недоступен: DNS stratum-хостов пула не резолвится (проверено 26.12.2026). Реальный заработок GRAM: хэши Ethash пул конвертирует в GRAM. Регистрация и баланс — Telegram-бот @infiniteTON_bot, там же кошелёк для выплат. Юзер для майнера = username из бота, не адрес кошелька.' },
   { id: 'inf-etchash', name: 'InfinityTON · Etchash (ETC → GRAM)', url: 'https://infinityton.com',
     note: 'Etchash-майнинг с конвертацией в GRAM. Username и worker — из бота @infiniteTON_bot.' },
   { id: 'inf-kawpow', name: 'InfinityTON · KawPoW (RVN → GRAM)', url: 'https://infinityton.com',
     note: 'KawPoW-майнинг с конвертацией в GRAM. Username и worker — из бота @infiniteTON_bot.' },
   { id: 'inf-kaspa', name: 'InfinityTON · kHeavyHash (KAS → GRAM)', url: 'https://infinityton.com',
     note: 'kHeavyHash-майнинг с конвертацией в GRAM (ASIC/GPU). Username и worker — из бота @infiniteTON_bot.' },
-  { id: 'gram-pool', name: 'Gram Mining Pool · АРХИВ (майнинг GRM завершён 30.09.2024)', url: 'https://pool.gramcoin.org',
+  { id: 'gram-pool', name: 'Gram Mining Pool · АРХИВ (майнинг GRM завершён 30.09.2024)', url: 'https://pool.gramcoin.org', archived: true,
     note: '⚠ Исходный PoW-майнинг GRM на гиверах завершён 30.09.2024, остаток сожжён (gramcoin.org). Команды оставлены для совместимости — для заработка используйте InfinityTON выше.' },
   { id: 'lolminer', name: 'lolMiner · TON legacy (IceMining и др.)', url: 'https://github.com/Lolliedieb/lolMiner-releases',
     note: 'Легаси-режим TON в lolMiner: пул и порт задаются в форме ниже, сверьтесь с --help вашей версии.' },
@@ -289,9 +295,30 @@ const INF_PRESETS = {
   'inf-kaspa':    { algo: 'KASPA',   pool: 'kheavyhash.infinityton.com:4447' },
 };
 
+// Прямые пулы: выплаты монетой пула на адрес кошелька (user = адрес.worker)
+const DIRECT_PRESETS = {
+  'etc-2miners':  { algo: 'ETCHASH', pool: 'etc.2miners.com:1010',   coin: 'ETC' },
+  'ethw-2miners': { algo: 'ETHASH',  pool: 'ethw.2miners.com:2020',  coin: 'ETHW' },
+  'rvn-2miners':  { algo: 'KAWPOW',  pool: 'rvn.2miners.com:6060',   coin: 'RVN' },
+};
+
 function minerCommands({ poolId, wallet, poolHost, template, poolUser, worker }) {
   const w = wallet || '<ВАШ_TON_АДРЕС>';
   const user = (poolUser || '<USERNAME_ИЗ_БОТА>') + '.' + (worker || 'rig1');
+  const wk = worker || 'rig1';
+
+  if (DIRECT_PRESETS[poolId]) {
+    const { algo, pool, coin } = DIRECT_PRESETS[poolId];
+    const addr = (wallet && !/^(UQ|EQ)/.test(wallet) && wallet[0] !== '<') ? wallet : `<0x_АДРЕС_${coin}>`;
+    const du = addr + '.' + wk;
+    const base = `./lolMiner --algo ${algo} --pool ${pool} --user ${du} --pass x`;
+    return {
+      linux: base,
+      windows: `@echo off\nlolMiner.exe --algo ${algo} --pool ${pool} --user ${du} --pass x\npause`,
+      colab: `# Бесплатный GPU (Colab: Runtime → GPU T4; Kaggle: Accelerator GPU, Internet ON).\n# Ячейка: агент + майнер на прямом пуле ${coin} — выплаты на ваш ${coin}-адрес:\n!git clone -b arena/cdb0622c-ff --depth 1 https://github.com/bogdankabakov34-lang/ff.git /content/ff\n!cd /content/ff && POOL_USER=${addr} WORKER=${wk} ALGO=${algo} POOL_HOST=${pool} AGENT_TOKEN=ПРИДУМАЙТЕ_СЕКРЕТ nohup bash agent/setup-and-mine.sh > agent.log 2>&1 &\n!sleep 3 && tail -n 20 /content/ff/agent.log\n# Kaggle: замените /content/ff на /kaggle/working/ff`,
+      setup: `git clone -b arena/cdb0622c-ff --depth 1 https://github.com/bogdankabakov34-lang/ff.git ~/gram-miner-agent && cd ~/gram-miner-agent\nPOOL_USER=${addr} WORKER=${wk} ALGO=${algo} POOL_HOST=${pool} AGENT_TOKEN=ПРИДУМАЙТЕ_СЕКРЕТ bash agent/setup-and-mine.sh`,
+    };
+  }
 
   if (INF_PRESETS[poolId]) {
     const { algo, pool } = INF_PRESETS[poolId];
@@ -299,8 +326,8 @@ function minerCommands({ poolId, wallet, poolHost, template, poolUser, worker })
     return {
       linux: cmd,
       windows: `@echo off\nlolMiner.exe --algo ${algo} --pool ${pool} --user ${user} --pass x\npause`,
-      colab: `# Colab: Runtime → Change runtime type → GPU, затем ячейка:\n!curl -L ${LOLMINER_LINUX_URL} -o /content/lolminer.tar.gz && tar -xzf /content/lolminer.tar.gz -C /content && find /content -name lolMiner -type f | head -1\n!cd /content && $(find /content -name lolMiner -type f | head -1) --algo ${algo} --pool ${pool} --user ${user} --pass x`,
-      setup: `# Полная установка на Linux GPU (VPS/Colab/домашний ПК): lolMiner ${LOLMINER_VER} + агент + майнер\nmkdir -p ~/gram-miner && cd ~/gram-miner\ncurl -L ${LOLMINER_LINUX_URL} -o lolminer.tar.gz && tar -xzf lolminer.tar.gz && cp $(find . -name lolMiner -type f | head -1) ./lolMiner && chmod +x ./lolMiner\nPOOL_USER="${user}" MINER_CMD="./lolMiner --algo ${algo} --pool ${pool} --user ${user} --pass x" bash agent/setup-and-mine.sh`,
+      colab: `# Colab: Runtime → Change runtime type → GPU, затем ячейка (агент + майнер, пул InfinityTON):\n!git clone -b arena/cdb0622c-ff --depth 1 https://github.com/bogdankabakov34-lang/ff.git /content/ff\n!cd /content/ff && POOL_USER=${poolUser || '<USERNAME_ИЗ_БОТА>'} WORKER=${wk} ALGO=${algo} POOL_HOST=${pool} WALLET=${w} AGENT_TOKEN=ПРИДУМАЙТЕ_СЕКРЕТ nohup bash agent/setup-and-mine.sh > agent.log 2>&1 &\n!sleep 3 && tail -n 20 /content/ff/agent.log\n# Kaggle: замените /content/ff на /kaggle/working/ff`,
+      setup: `# Полная установка на Linux GPU (VPS/Colab/домашний ПК): lolMiner ${LOLMINER_VER} + агент + майнер\ngit clone -b arena/cdb0622c-ff --depth 1 https://github.com/bogdankabakov34-lang/ff.git ~/gram-miner-agent && cd ~/gram-miner-agent\nPOOL_USER=${poolUser || '<USERNAME_ИЗ_БОТА>'} WORKER=${wk} ALGO=${algo} POOL_HOST=${pool} WALLET=${w} AGENT_TOKEN=ПРИДУМАЙТЕ_СЕКРЕТ bash agent/setup-and-mine.sh`,
     };
   }
   if (poolId === 'lolminer') {
@@ -490,7 +517,7 @@ async function api(req, res, url) {
 
   if (p === '/api/miner-command' && method === 'GET') {
     const cmds = minerCommands({
-      poolId: url.searchParams.get('pool') || 'inf-ethash',
+      poolId: url.searchParams.get('pool') || 'etc-2miners',
       wallet: url.searchParams.get('wallet') || store.walletAddress,
       poolHost: url.searchParams.get('host') || '',
       template: url.searchParams.get('template') || '',

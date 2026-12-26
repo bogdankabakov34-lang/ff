@@ -71,6 +71,8 @@ python3 GRAM-Miner-OneClick.py --wallet UQ... --pool-user USERNAME из бота
 
 ## 3. Бесплатный GPU
 
+> ⚠️ Бесплатные провайдеры могут запрещать майнинг в условиях использования: сессия может быть завершена принудительно. Подключение ниже — агент на вашем собственном аккаунте бесплатного GPU. Постоянного заработка на T4/P100 у прямых пулов сейчас нет (выплаты копеечные, пороги пулов выше того, что успевает накопать короткая сессия), а пул GRAM (InfinityTON) временно недоступен.
+
 ### Вариант A — Google Colab (проще всего)
 1. https://colab.research.google.com → «New notebook».
 2. Меню **Runtime → Change runtime type → GPU (T4)** → Save. Без этого шага видеокарты не будет!
@@ -97,9 +99,9 @@ python3 GRAM-Miner-OneClick.py --wallet UQ... --pool-user USERNAME из бота
 
 Ячейка 3 — запуск (скачает lolMiner 1.98a, запустит агент и майнер в фоне):
 ```bash
-!cd /content/ff && POOL_USER=ВАШ_USERNAME WORKER=rig1 WALLET=ВАШ_TON_АДРЕС AGENT_TOKEN=ПРИДУМАЙТЕ_СЕКРЕТ nohup bash agent/setup-and-mine.sh > agent.log 2>&1 &
+!cd /content/ff && POOL_USER=ВАШ_ETC_АДРЕС_0x... WORKER=rig1 WALLET=ВАШ_ETC_АДРЕС_0x... ALGO=ETCHASH POOL_HOST=etc.2miners.com:1010 AGENT_TOKEN=ПРИДУМАЙТЕ_СЕКРЕТ nohup bash agent/setup-and-mine.sh > agent.log 2>&1 &
 ```
-Замените `ВАШ_USERNAME` (из бота, шаг 2), `ВАШ_TON_АДРЕС` (шаг 1) и придумайте `AGENT_TOKEN` (секретный пароль агента — запишите его, он понадобится в шаге 6).
+Замените `ВАШ_ETC_АДРЕС_0x...` на адрес вашего ETC-кошелька (для прямых пулов адрес — это и есть логин майнера) и придумайте `AGENT_TOKEN` (секретный пароль агента — запишите его, он понадобится в шаге 6). Для режима GRAM через InfinityTON нужен `POOL_USER` из бота (шаг 2) без ALGO/POOL_HOST — но сейчас стратум этого пула недоступен (DNS не резолвится), поэтому по умолчанию стоит прямой ETC-пул.
 
 Ячейка 4 — проверка, что всё завелось:
 ```bash
@@ -112,7 +114,7 @@ python3 GRAM-Miner-OneClick.py --wallet UQ... --pool-user USERNAME из бота
 1. Скачайте lolMiner: https://github.com/Lolliedieb/lolMiner-releases/releases/download/1.98a/lolMiner_v1.98a_Win64.zip и распакуйте 7-Zip (https://www.7-zip.org/download.html).
 2. Создайте файл `mine_gram.bat` рядом с `lolMiner.exe`:
    ```bat
-   lolMiner.exe --algo ETHASH --pool ethash.infinityton.com:4444 --user ВАШ_USERNAME.rig1 --pass x
+   lolMiner.exe --algo ETCHASH --pool etc.2miners.com:1010 --user <ВАШ_ETC_АДРЕС>.rig1 --pass x
    pause
    ```
 3. Запустите его. Для панели на Windows удобнее запускать всё в WSL (https://learn.microsoft.com/en-us/windows/wsl/install) тем же способом, что и в Colab.
@@ -146,7 +148,7 @@ cd ff && node server.js        # нужен Node.js: https://nodejs.org/download
 
 ## 7. Баланс и вывод GRAM
 
-1. **Баланс пула (истина):** Telegram-бот https://t.me/infiniteTON_bot — там видно начисленный GRAM.
+1. **Баланс пула (истина):** Telegram-бот https://t.me/infiniteTON_bot — там видно начисленный GRAM. Для прямого ETC-пула баланс смотрите по своему 0x-адресу на странице пула 2Miners.
 2. **Синхронизация в панель:** вкладка «Кошелёк» → введите текущий баланс пула из бота → «Учесть баланс пула» — прирост зачислится на реальный баланс панели.
 3. **Вывод:** деньги уходят из пула в боте (balance → withdraw) на кошелёк, указанный при регистрации. В панели заявка на вывод создаётся **без минимума** на любую сумму — для учёта/CSV.
 4. **Проверка прихода:** кнопка «Проверить GRM на кошельке» в панели или https://tonscan.org/jetton/EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O → вставьте адрес.
@@ -159,7 +161,7 @@ cd ff && node server.js        # нужен Node.js: https://nodejs.org/download
 | `nvidia-smi: command not found` / нет GPU | В Colab не выбран GPU: Runtime → Change runtime type → GPU. В Kaggle: Settings → Accelerator |
 | Агент не запускается, в `agent.log` ошибка | Скорее всего, не скачался репозиторий или нет интернета (Kaggle: Internet = ON). Перевыполните ячейки шага 4 |
 | Панель: «Агент недоступен» | Туннель из шага 5 не запущен, URL устарел (cloudflared даёт новый адрес при каждом запуске — вставьте новый в панель) или не совпадает токен |
-| Хешрейт 0, майнер не стартует | Смотрите лог агента (`/log` или `agent.log`): частая причина — не совпал алгоритм: в боте выбрано ETHW ethash, а в команде другой algo/пул. Должно быть `--algo ETHASH --pool ethash.infinityton.com:4444` |
+| Хешрейт 0, майнер не стартует | Смотрите лог агента (`/log` или `agent.log`): частая причина — не совпал алгоритм/пул с командой. Для прямого ETC-пула должно быть `--algo ETCHASH --pool etc.2miners.com:1010 --user <0x_адрес>.rig1`; стратум InfinityTON сейчас вообще не резолвится в DNS, поэтому GRAM-режим временно недоступен |
 | В Colab всё остановилось через ~12 часов | Бесплатная сессия Colab завершена. Запустите шаги 4–5 заново в новой сессии (туннель даст новый URL) |
 | Баланс в панели не растёт при «Старт» | Панель считает оценку по хешрейту; подтверждённый баланс — только из бота пула (шаг 7.2). Проверьте, что майнер реально даёт шары (лог майнера) |
 
@@ -169,4 +171,4 @@ cd ff && node server.js        # нужен Node.js: https://nodejs.org/download
 - `AGENT_TOKEN` придумайте длинный и не публикуйте туннельный URL вместе с токеном в открытом доступе.
 - Панель — однопользовательская и без пароля: не выставляйте её в публичный интернет.
 - Майнинг на Colab/Kaggle может противоречить условиям провайдера и останавливаться по лимитам — используйте на свой риск; для постоянной работы надёжнее VPS/хостинг, где майнинг разрешён.
-- GRM на PoW-гиверах больше не майнится с 30.09.2024 (https://gramcoin.org) — доход даёт только конвертация пула InfinityTON, и он может быть меньше ваших затрат (электричество на своём ПК, время сессий).
+- GRM на PoW-гиверах больше не майнится с 30.09.2024 (https://gramcoin.org) — доход давала только конвертация пула InfinityTON (сейчас недоступен), и он может быть меньше ваших затрат (электричество на своём ПК, время сессий). Прямые пулы платят своей монетой (ETC/ETHW/RVN), а не GRAM.

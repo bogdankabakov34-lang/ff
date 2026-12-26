@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Полноценная установка реального майнинга GRAM через InfinityTON одной командой.
+# Полноценная установка майнинга на удалённом GPU одной командой (прямой пул или InfinityTON).
 #
 # Что делает: скачивает lolMiner (GitHub releases), проверяет GPU (nvidia-smi),
 # запускает агента панели, который стартует майнер с нужным алгоритмом/пулом.
@@ -11,6 +11,7 @@
 # Необязательные переменные:
 #   ALGO=ETHASH|ETCHASH|KAWPOW|KASPA   (по умолчанию ETHASH)
 #   POOL_HOST=ethash.infinityton.com:4444 (по умолчанию зависит от ALGO)
+#   Для прямых пулов: POOL_USER=<ваш 0x-адрес> ALGO=ETCHASH POOL_HOST=etc.2miners.com:1010
 #   AGENT_TOKEN=...                    (токен агента; укажите тот же в панели)
 #   LOLMINER_VER=1.98a
 set -euo pipefail
@@ -18,7 +19,7 @@ set -euo pipefail
 ALGO="${ALGO:-ETHASH}"
 WORKER="${WORKER:-rig1}"
 LOLMINER_VER="${LOLMINER_VER:-1.98a}"
-POOL_USER="${POOL_USER:?Задайте POOL_USER — username из Telegram-бота @infiniteTON_bot}"
+POOL_USER="${POOL_USER:?Задайте POOL_USER — username бота InfinityTON или 0x-адрес прямого пула}"
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR"
 

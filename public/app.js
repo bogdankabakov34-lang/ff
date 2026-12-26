@@ -7,13 +7,13 @@ let lastCommands = null;
 const FREE_GPUS = [
   {
     name: 'Google Colab', badge: 'GPU T4 · 16 GB', url: 'https://colab.research.google.com',
-    limits: 'Бесплатный тариф: GPU T4, сессии ограничены по времени (обычно до ~12 ч) и могут прерываться. Нужен Google-аккаунт.',
-    steps: ['Runtime → Change runtime type → GPU (T4).', 'Ячейка 1: !nvidia-smi — проверить GPU.', 'Ячейка 2: команда майнера из вкладки «Майнер и команды».', 'Ячейка 3: агент + туннель (cloudflared) — URL вставить в «GPU-серверы».'],
+    limits: 'Бесплатный тариф: GPU T4, сессии ограничены по времени (обычно до ~12 ч) и могут прерываться. Нужен Google-аккаунт. Майнинг может запрещаться условиями провайдера: сессия способна завершиться принудительно.',
+    steps: ['Runtime → Change runtime type → GPU (T4).', 'Ячейка 1: !nvidia-smi — проверить GPU.', 'Ячейка 2: готовая ячейка из вкладки «Майнер и команды» (блок Colab) — скачает репозиторий, запустит агента и майнер в фоне.', 'Ячейка 3: туннель (cloudflared, команда ниже) — полученный URL вставить в «GPU-серверы».'],
   },
   {
     name: 'Kaggle Notebooks', badge: 'GPU P100 / T4×2', url: 'https://www.kaggle.com/code',
     limits: 'Бесплатный тариф: до ~30 GPU-часов в неделю суммарно, сессии до ~9–12 ч. Нужен аккаунт Kaggle и подтверждение телефона.',
-    steps: ['New Notebook → Settings → Accelerator: GPU P100 или T4×2.', 'Проверьте !nvidia-smi.', 'Запустите майнер и агента тем же способом, что и в Colab.', 'Сессия завершается по таймеру — баланс пула сохраняйте на кошелёк заранее.'],
+    steps: ['New Notebook → Settings → Accelerator: GPU P100 или T4×2.', 'Проверьте !nvidia-smi.', 'Вставьте готовую ячейку из вкладки «Майнер и команды»; путь /content/ff замените на /kaggle/working/ff.', 'Сессия завершается по таймеру — баланс пула сохраняйте на кошелёк заранее.'],
   },
   {
     name: 'Lightning AI', badge: 'Free кредиты', url: 'https://lightning.ai',
@@ -185,7 +185,7 @@ function renderFree() {
 /* ---------- команды майнера ---------- */
 async function loadCommands() {
   const params = new URLSearchParams({
-    pool: $('#poolSelect').value || 'inf-ethash',
+    pool: $('#poolSelect').value || 'etc-2miners',
     wallet: $('#cmdWallet').value.trim()
       || document.querySelector('#walletInput').value.trim()
       || (state ? state.walletAddress : ''),
@@ -209,8 +209,11 @@ async function loadCommands() {
   } catch (e) { toast(e.message, 'bad'); }
 }
 function updateAgentCmd() {
-  const w = $('#cmdWallet').value.trim() || (state && state.walletAddress) || '<ВАШ_TON_АДРЕС>';
-  const pu = $('#poolUser')?.value.trim() || '<USERNAME_ИЗ_БОТА>';
+  const selPool = $('#poolSelect').value || '';
+  const directPool = ['etc-2miners', 'ethw-2miners', 'rvn-2miners'].includes(selPool);
+  const wIn = $('#cmdWallet').value.trim() || (state && state.walletAddress) || '';
+  const w = directPool && wIn && !/^(UQ|EQ)/.test(wIn) ? wIn : (wIn || '<ВАШ_АДРЕС>');
+  const pu = directPool ? w : ($('#poolUser')?.value.trim() || '<USERNAME_ИЗ_БОТА>');
   const wk = $('#workerName')?.value.trim() || 'rig1';
   const cmd = lastCommands ? lastCommands.linux.split('\n').filter(Boolean).pop() : '';
   $('#agentCmd').textContent =
@@ -221,7 +224,7 @@ POOL_USER="${pu}" WORKER="${wk}" WALLET="${w}" AGENT_TOKEN="ПРИДУМАЙТЕ
 # ${cmd || ''}
 python3 agent/miner-agent.py --port 8765 --token "ПРИДУМАЙТЕ_СЕКРЕТ" --wallet "${w}" \\
   --pool-user "${pu}" --worker "${wk}" --nominal-mhs 120 \\
-  --miner-cmd "./lolMiner --algo ETHASH --pool ethash.infinityton.com:4444 --user {poolUser}.{worker} --pass x"
+  --miner-cmd "${cmd || './lolMiner --algo ETCHASH --pool etc.2miners.com:1010 --user {poolUser}.{worker} --pass x'}"
 
 # После запуска пробросьте порт 8765 туннелем (cloudflared/ngrok) и вставьте URL + токен во вкладку «GPU-серверы».`;
 }
@@ -230,11 +233,13 @@ function renderPools() {
   const sel = $('#poolSelect');
   if (!sel.options.length) {
     sel.innerHTML = state.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-    sel.value = 'inf-ethash';
+    sel.value = 'etc-2miners';
   }
   const cur = state.pools.find(p => p.id === sel.value);
   if (cur) $('#poolNote').textContent = cur.note;
   const isInf = sel.value.startsWith('inf-');
+  const isDirect = sel.value.includes('2miners');
+  $('#cmdWallet').placeholder = isDirect ? '0x… / R… — адрес монеты пула (не TON)' : 'UQ… (48 символов) — или заполнится из вкладки «Кошелёк»';
   $('#templateWrap').classList.toggle('hidden', sel.value !== 'custom');
   $('#poolHostWrap')?.classList.toggle('hidden', isInf);
   $('#poolUserWrap')?.classList.toggle('hidden', !(isInf || sel.value === 'custom'));
