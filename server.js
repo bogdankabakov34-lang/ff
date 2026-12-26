@@ -6,9 +6,11 @@
  *  - реестр GPU-серверов (демо-узлы + реальные агенты по URL)
  *  - живой «движок» майнинга для демо-узлов и опрос HTTP-агента на реальном GPU
  *  - баланс GRAM отдельно для демо (ускоренный, тестовый) и реального майнинга (x1)
- *  - кошелёк: проверка TON-адреса, заявки на вывод (минимум 10 GRAM, как у пулов),
+ *  - кошелёк: проверка TON-адреса, заявки на вывод БЕЗ минимума (любая сумма > 0),
  *    экспорт CSV для оператора выплат
- *  - генератор команд реального майнера (Gram Mining Pool CLI / lolMiner) для Linux/Windows/Colab
+ *  - реальный майнинг через InfinityTON (Ethash/Etchash/KawPoW/kHeavyHash -> GRAM) + архивный Gram Pool,
+ *  генератор команд lolMiner для Linux/Windows/Colab + setup-скрипт авто-установки,
+ *  синк баланса пула и ончейн-проверка GRM jetton
  *
  * Чего НЕ делает (сознательно):
  *  - не хранит seed-фразы, пароли SSH и приватные ключи
@@ -26,7 +28,10 @@ const DATA_DIR = path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'store.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-const MIN_WITHDRAW = 10;              // GRAM — минимум вывода у Gram Mining Pool
+const MIN_WITHDRAW = 0;               // минимума вывода в панели НЕТ: любая сумма > 0 (до 9 знаков jetton)
+const GRM_JETTON_MASTER = 'EQC47093oX5Xhb0xuk2lCr2RhS8rj-vul61u4W2UH5ORmG_O'; // GRM jetton (gramcoin.org / Tonscan)
+const LOLMINER_VER = '1.93';
+const LOLMINER_LINUX_URL = `https://github.com/Lolliedieb/lolMiner-releases/releases/download/${LOLMINER_VER}/lolMiner_v${LOLMINER_VER}_Lin64.tar.gz`;
 const YIELD_PER_MHS_SEC = 0.000008;   // GRAM за (1 MH/s * 1 c) при реальном майнинге (оценка, x1)
 const TICK_MS = 1000;
 
@@ -42,7 +47,8 @@ function seedStore() {
   });
   return {
     walletAddress: '',
-    priceUsd: 0.03,
+    priceUsd: 0.000489,              // GRM/USD с gramcoin.org (дек 2026); правится в UI
+    poolSnapshot: null,              // последний подтверждённый баланс пула {amount, ts} (синг из бота InfinityTON)
     demoAcceleration: 60,            // демо-ускорение, чтобы вывод можно было проверить за пару минут
     yieldPerMHsSec: YIELD_PER_MHS_SEC,
     servers: [
@@ -67,6 +73,9 @@ try {
 } catch (e) {
   store = seedStore();
 }
+// миграции старых данных
+if (store.poolSnapshot === undefined) store.poolSnapshot = null;
+if (store.priceUsd === 0.03) store.priceUsd = 0.000489;
 
 let saveTimer = null;
 function save() {
@@ -246,25 +255,54 @@ function publicState() {
       uptimeSec: s.uptimeSec | 0, lastSeen: s.lastSeen, error: s.error || '',
       balanceConfirmed: !!s.balanceConfirmed,
     })),
+    poolSnapshot: store.poolSnapshot || null,
     payouts: store.payouts.slice(0, 50),
     events: store.events.slice(0, 40),
     history: store.history,
-    pools: POOLS.map(p => ({ id: p.id, name: p.name, url: p.url, note: p.note })),
+    pools: POOLS.map(p => ({ id: p.id, name: p.name, url: p.url, note: p.note, archived: p.id === 'gram-pool' })),
   };
 }
 
 /* ---------------- пулы и команды майнера ---------------- */
 const POOLS = [
-  { id: 'gram-pool', name: 'Gram Mining Pool (pool.gramcoin.org)', url: 'https://pool.gramcoin.org',
-    note: 'CLI-майнер пула, вывод от 10 GRAM. Команда загрузки — из документации пула.' },
-  { id: 'lolminer', name: 'lolMiner · TON (IceMining и др.)', url: 'https://github.com/Lolliedieb/lolMiner-releases',
-    note: 'Алгоритм TON в lolMiner. Пул и порт задаются в форме ниже, сверьтесь с --help вашей версии.' },
+  { id: 'inf-ethash', name: 'InfinityTON · Ethash (ETHW → GRAM)', url: 'https://infinityton.com',
+    note: 'Реальный заработок GRAM: хэши Ethash пул конвертирует в GRAM. Регистрация и баланс — Telegram-бот @infiniteTON_bot, там же кошелёк для выплат. Юзер для майнера = username из бота, не адрес кошелька.' },
+  { id: 'inf-etchash', name: 'InfinityTON · Etchash (ETC → GRAM)', url: 'https://infinityton.com',
+    note: 'Etchash-майнинг с конвертацией в GRAM. Username и worker — из бота @infiniteTON_bot.' },
+  { id: 'inf-kawpow', name: 'InfinityTON · KawPoW (RVN → GRAM)', url: 'https://infinityton.com',
+    note: 'KawPoW-майнинг с конвертацией в GRAM. Username и worker — из бота @infiniteTON_bot.' },
+  { id: 'inf-kaspa', name: 'InfinityTON · kHeavyHash (KAS → GRAM)', url: 'https://infinityton.com',
+    note: 'kHeavyHash-майнинг с конвертацией в GRAM (ASIC/GPU). Username и worker — из бота @infiniteTON_bot.' },
+  { id: 'gram-pool', name: 'Gram Mining Pool · АРХИВ (майнинг GRM завершён 30.09.2024)', url: 'https://pool.gramcoin.org',
+    note: '⚠ Исходный PoW-майнинг GRM на гиверах завершён 30.09.2024, остаток сожжён (gramcoin.org). Команды оставлены для совместимости — для заработка используйте InfinityTON выше.' },
+  { id: 'lolminer', name: 'lolMiner · TON legacy (IceMining и др.)', url: 'https://github.com/Lolliedieb/lolMiner-releases',
+    note: 'Легаси-режим TON в lolMiner: пул и порт задаются в форме ниже, сверьтесь с --help вашей версии.' },
   { id: 'custom', name: 'Свой пул / своя команда', url: '',
-    note: 'Шаблон с плейсхолдерами {wallet} и {pool}.' },
+    note: 'Шаблон с плейсхолдерами {wallet}, {pool}, {poolUser}, {worker}.' },
 ];
 
-function minerCommands({ poolId, wallet, poolHost, template }) {
+// Пресеты InfinityTON: алгоритм lolMiner -> эндпоинт пула (документация TonWhales)
+const INF_PRESETS = {
+  'inf-ethash':   { algo: 'ETHASH',  pool: 'ethash.infinityton.com:4444' },
+  'inf-etchash':  { algo: 'ETCHASH', pool: 'etchash.infinityton.com:4445' },
+  'inf-kawpow':   { algo: 'KAWPOW',  pool: 'kawpow.infinityton.com:4446' },
+  'inf-kaspa':    { algo: 'KASPA',   pool: 'kheavyhash.infinityton.com:4447' },
+};
+
+function minerCommands({ poolId, wallet, poolHost, template, poolUser, worker }) {
   const w = wallet || '<ВАШ_TON_АДРЕС>';
+  const user = (poolUser || '<USERNAME_ИЗ_БОТА>') + '.' + (worker || 'rig1');
+
+  if (INF_PRESETS[poolId]) {
+    const { algo, pool } = INF_PRESETS[poolId];
+    const cmd = `./lolMiner --algo ${algo} --pool ${pool} --user ${user} --pass x`;
+    return {
+      linux: cmd,
+      windows: `@echo off\nlolMiner.exe --algo ${algo} --pool ${pool} --user ${user} --pass x\npause`,
+      colab: `# Colab: Runtime → Change runtime type → GPU, затем ячейка:\n!curl -L ${LOLMINER_LINUX_URL} -o /content/lolminer.tar.gz && tar -xzf /content/lolminer.tar.gz -C /content && find /content -name lolMiner -type f | head -1\n!cd /content && $(find /content -name lolMiner -type f | head -1) --algo ${algo} --pool ${pool} --user ${user} --pass x`,
+      setup: `# Полная установка на Linux GPU (VPS/Colab/домашний ПК): lolMiner ${LOLMINER_VER} + агент + майнер\nmkdir -p ~/gram-miner && cd ~/gram-miner\ncurl -L ${LOLMINER_LINUX_URL} -o lolminer.tar.gz && tar -xzf lolminer.tar.gz && cp $(find . -name lolMiner -type f | head -1) ./lolMiner && chmod +x ./lolMiner\nPOOL_USER="${user}" MINER_CMD="./lolMiner --algo ${algo} --pool ${pool} --user ${user} --pass x" bash agent/setup-and-mine.sh`,
+    };
+  }
   if (poolId === 'lolminer') {
     const pool = poolHost || 'eu.icemining.ca:26333';
     const cmd = `./lolMiner --algo TON --pool ${pool} --user ${w}`;
@@ -272,20 +310,22 @@ function minerCommands({ poolId, wallet, poolHost, template }) {
       linux: cmd,
       windows: `@echo off\nlolMiner.exe --algo TON --pool ${pool} --user ${w}\npause`,
       colab: `# 1) скачайте lolMiner с GitHub releases и распакуйте в /content\n# 2) запустите:\n!cd /content/lolMiner && ./lolMiner --algo TON --pool ${pool} --user ${w}`,
+      setup: `# Legacy TON: скачайте lolMiner ${LOLMINER_VER} с GitHub и запустите:\n${cmd}`,
     };
   }
   if (poolId === 'custom' && template) {
-    const out = template.replaceAll('{wallet}', w).replaceAll('{pool}', poolHost || '');
-    return { linux: out, windows: out, colab: out };
+    const out = template.replaceAll('{wallet}', w).replaceAll('{pool}', poolHost || '')
+      .replaceAll('{poolUser}', poolUser || '').replaceAll('{worker}', worker || 'rig1');
+    return { linux: out, windows: out, colab: out, setup: out };
   }
-  // gram-pool по умолчанию: curl|bash из документации пула + запуск CLI
+  // gram-pool (архив): curl|bash из документации пула + запуск CLI
   return {
     linux: `curl -L https://pool.gramcoin.org/download.bash | bash\n./gram-mining-pool --address ${w} --gpu-auto --miner cuda`,
     windows: `:: Windows: скачайте gram-mining-pool с https://pool.gramcoin.org, положите run_miner.bat рядом и замените адрес:\ngram-mining-pool.exe --address ${w} --gpu-auto --miner cuda\npause`,
     colab: `# Ячейка Colab (нужен GPU: Runtime → Change runtime type → GPU)\ncurl -L https://pool.gramcoin.org/download.bash | bash\n!./gram-mining-pool --address ${w} --gpu-auto --miner cuda`,
+    setup: `# АРХИВ: майнинг на гиверах завершён 30.09.2024 — для заработка выберите InfinityTON выше.\ncurl -L https://pool.gramcoin.org/download.bash | bash\n./gram-mining-pool --address ${w} --gpu-auto --miner cuda`,
   };
 }
-
 /* ---------------- HTTP helpers ---------------- */
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -450,18 +490,59 @@ async function api(req, res, url) {
 
   if (p === '/api/miner-command' && method === 'GET') {
     const cmds = minerCommands({
-      poolId: url.searchParams.get('pool') || 'gram-pool',
+      poolId: url.searchParams.get('pool') || 'inf-ethash',
       wallet: url.searchParams.get('wallet') || store.walletAddress,
       poolHost: url.searchParams.get('host') || '',
       template: url.searchParams.get('template') || '',
+      poolUser: url.searchParams.get('poolUser') || '',
+      worker: url.searchParams.get('worker') || 'rig1',
     });
     const format = url.searchParams.get('format');
     if (format === 'bat' || format === 'sh') {
-      const body = format === 'bat' ? cmds.windows : '#!/usr/bin/env bash\nset -e\n' + cmds.linux;
+      const body = format === 'bat' ? cmds.windows : '#!/usr/bin/env bash\nset -e\n' + cmds.setup;
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="mine_gram.${format}"` });
       return res.end(body);
     }
-    return sendJson(res, 200, { ok: true, commands: cmds, pools: POOLS });
+    return sendJson(res, 200, { ok: true, commands: cmds, pools: POOLS.map(x => ({ id: x.id, name: x.name, url: x.url, note: x.note })) });
+  }
+
+  // Синк подтверждённого баланса пула (например, баланс из @infiniteTON_bot).
+  // Прирост относительно прошлого снимка зачисляется на реальный баланс.
+  if (p === '/api/balance-sync' && method === 'POST') {
+    const b = await readBody(req);
+    const amount = Number(b.amount);
+    if (!Number.isFinite(amount) || amount < 0) return sendJson(res, 400, { error: 'Укажите баланс пула числом ≥ 0' });
+    const prev = store.poolSnapshot ? Number(store.poolSnapshot.amount) : 0;
+    const delta = Math.max(0, amount - prev);
+    if (delta > 0) store.totals.earnedReal += delta;
+    store.poolSnapshot = { amount, ts: Date.now() };
+    logEvent(`Синк баланса пула: ${amount} GRAM${delta > 0 ? ` (+${delta.toFixed(4)} зачислено)` : ''}`, 'wallet');
+    save();
+    return sendJson(res, 200, { ok: true, credited: +delta.toFixed(9), snapshot: store.poolSnapshot, state: publicState() });
+  }
+
+  // Ончейн-проверка: сколько GRM jetton реально лежит на вашем TON-адресе (TonAPI).
+  if (p === '/api/onchain-balance' && method === 'GET') {
+    const addr = url.searchParams.get('address') || store.walletAddress;
+    const v = validateTonAddress(addr);
+    if (!v.ok) return sendJson(res, 400, { error: 'Сначала укажите корректный TON-адрес кошелька' });
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 6000);
+      const r = await fetch(`https://tonapi.io/v2/accounts/${encodeURIComponent(v.address)}/jettons`, { signal: ctrl.signal, headers: { 'Accept': 'application/json' } });
+      clearTimeout(t);
+      if (!r.ok) throw new Error('TonAPI HTTP ' + r.status);
+      const data = await r.json();
+      const item = (data.balances || []).find(x => (x.jetton && x.jetton.address) === GRM_JETTON_MASTER);
+      let grm = 0;
+      if (item) {
+        const dec = Number(item.jetton.decimals ?? 9);
+        grm = Number(item.balance || 0) / Math.pow(10, dec);
+      }
+      return sendJson(res, 200, { ok: true, reachable: true, address: v.address, grmBalance: +grm.toFixed(9), jettonMaster: GRM_JETTON_MASTER, ts: Date.now() });
+    } catch (e) {
+      return sendJson(res, 200, { ok: true, reachable: false, error: e.message, address: v.address, ts: Date.now() });
+    }
   }
 
   if (p === '/api/withdraw' && method === 'POST') {
@@ -471,16 +552,18 @@ async function api(req, res, url) {
     const addrRaw = String(b.address || store.walletAddress || '').trim();
     const v = validateTonAddress(addrRaw);
     if (!v.ok) return sendJson(res, 400, { error: 'Укажите корректный TON-адрес для вывода: ' + v.error });
-    if (!Number.isFinite(amount) || amount <= 0) return sendJson(res, 400, { error: 'Укажите сумму вывода' });
-    if (amount < MIN_WITHDRAW) return sendJson(res, 400, { error: `Минимум вывода — ${MIN_WITHDRAW} GRAM (ограничение пулов)` });
+    if (!Number.isFinite(amount) || amount <= 0) return sendJson(res, 400, { error: 'Укажите сумму вывода больше нуля' });
+    // Минимума вывода НЕТ: принимаем любую положительную сумму (точность jetton — до 9 знаков)
+    const amt = Math.round(amount * 1e9) / 1e9;
+    if (!(amt > 0)) return sendJson(res, 400, { error: 'Слишком маленькая сумма (меньше минимальной единицы GRM)' });
     const bal = balances();
     const available = source === 'real' ? bal.realAvailable : bal.demoAvailable;
-    if (amount > available + 1e-9) {
-      return sendJson(res, 400, { error: `Недостаточно ${source === 'real' ? 'реального' : 'демо'} баланса: доступно ${available.toFixed(4)} GRAM` });
+    if (amt > available + 1e-9) {
+      return sendJson(res, 400, { error: `Недостаточно ${source === 'real' ? 'реального' : 'демо'} баланса: доступно ${available.toFixed(6)} GRAM` });
     }
     const payout = {
       id: 'OUT-' + (++store.seq).toString().padStart(4, '0'),
-      ts: Date.now(), amount: +amount.toFixed(4), address: v.address, source,
+      ts: Date.now(), amount: amt, address: v.address, source,
       status: source === 'demo' ? 'DEMO · тестовая заявка, монеты не отправляются' : 'В очереди оператора',
       txRef: '',
     };
@@ -499,14 +582,15 @@ async function api(req, res, url) {
   }
 
   if (p === '/api/pool-status' && method === 'GET') {
+    const target = url.searchParams.get('target') === 'gram-pool' ? 'https://pool.gramcoin.org/' : 'https://infinityton.com/';
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 4000);
-      const r = await fetch('https://pool.gramcoin.org/', { signal: ctrl.signal, redirect: 'follow' });
+      const r = await fetch(target, { signal: ctrl.signal, redirect: 'follow' });
       clearTimeout(t);
-      return sendJson(res, 200, { ok: true, reachable: r.ok, status: r.status, url: 'https://pool.gramcoin.org', ts: Date.now() });
+      return sendJson(res, 200, { ok: true, reachable: r.ok, status: r.status, url: target, ts: Date.now() });
     } catch (e) {
-      return sendJson(res, 200, { ok: true, reachable: false, error: e.message, url: 'https://pool.gramcoin.org', ts: Date.now() });
+      return sendJson(res, 200, { ok: true, reachable: false, error: e.message, url: target, ts: Date.now() });
     }
   }
 

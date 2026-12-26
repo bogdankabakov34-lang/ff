@@ -185,12 +185,14 @@ function renderFree() {
 /* ---------- команды майнера ---------- */
 async function loadCommands() {
   const params = new URLSearchParams({
-    pool: $('#poolSelect').value,
+    pool: $('#poolSelect').value || 'inf-ethash',
     wallet: $('#cmdWallet').value.trim()
       || document.querySelector('#walletInput').value.trim()
       || (state ? state.walletAddress : ''),
     host: $('#poolHost').value.trim(),
     template: $('#cmdTemplate').value.trim(),
+    poolUser: $('#poolUser')?.value.trim() || '',
+    worker: $('#workerName')?.value.trim() || 'rig1',
   });
   try {
     const data = await api('/api/miner-command?' + params);
@@ -198,7 +200,9 @@ async function loadCommands() {
     $('#cmdLinux').textContent = data.commands.linux;
     $('#cmdColab').textContent = data.commands.colab;
     $('#cmdWin').textContent = data.commands.windows;
-    const q = 'pool=' + encodeURIComponent(params.get('pool')) + '&wallet=' + encodeURIComponent(params.get('wallet')) + '&host=' + encodeURIComponent(params.get('host'));
+    const setupEl = $('#cmdSetup');
+    if (setupEl) setupEl.textContent = data.commands.setup || data.commands.linux;
+    const q = params.toString();
     $('#dlSh').href = '/api/miner-command?format=sh&' + q;
     $('#dlBat').href = '/api/miner-command?format=bat&' + q;
     updateAgentCmd();
@@ -206,35 +210,45 @@ async function loadCommands() {
 }
 function updateAgentCmd() {
   const w = $('#cmdWallet').value.trim() || (state && state.walletAddress) || '<ВАШ_TON_АДРЕС>';
-  const cmd = lastCommands ? lastCommands.linux.split('\n').pop() : '';
+  const pu = $('#poolUser')?.value.trim() || '<USERNAME_ИЗ_БОТА>';
+  const wk = $('#workerName')?.value.trim() || 'rig1';
+  const cmd = lastCommands ? lastCommands.linux.split('\n').filter(Boolean).pop() : '';
   $('#agentCmd').textContent =
-`# На GPU-сервере (Colab/Kaggle/VPS/домашний ПК), Python 3:
-# 1) сохраните этот репозиторий (git clone) или скопируйте файл agent/miner-agent.py
-# 2) скачайте майнер пула и проверьте команду вручную:
-${cmd ? '#   ' + cmd : ''}
-# 3) запустите агента (токен придумайте сами и укажите тот же в панели):
-python3 agent/miner-agent.py --port 8765 --token "ПРИДУМАЙТЕ_СЕКРЕТ" --wallet "${w}" --nominal-mhs 120 \\
-  --miner-cmd "./gram-mining-pool --address {wallet} --gpu-auto --miner cuda"`;
+`# Вариант 1 — одной командой на GPU (скачивает lolMiner, запускает агент и майнер):
+POOL_USER="${pu}" WORKER="${wk}" WALLET="${w}" AGENT_TOKEN="ПРИДУМАЙТЕ_СЕКРЕТ" bash agent/setup-and-mine.sh
+
+# Вариант 2 — вручную, Python 3:
+# ${cmd || ''}
+python3 agent/miner-agent.py --port 8765 --token "ПРИДУМАЙТЕ_СЕКРЕТ" --wallet "${w}" \\
+  --pool-user "${pu}" --worker "${wk}" --nominal-mhs 120 \\
+  --miner-cmd "./lolMiner --algo ETHASH --pool ethash.infinityton.com:4444 --user {poolUser}.{worker} --pass x"
+
+# После запуска пробросьте порт 8765 туннелем (cloudflared/ngrok) и вставьте URL + токен во вкладку «GPU-серверы».`;
 }
 function renderPools() {
   if (!state) return;
   const sel = $('#poolSelect');
   if (!sel.options.length) {
     sel.innerHTML = state.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+    sel.value = 'inf-ethash';
   }
   const cur = state.pools.find(p => p.id === sel.value);
   if (cur) $('#poolNote').textContent = cur.note;
+  const isInf = sel.value.startsWith('inf-');
   $('#templateWrap').classList.toggle('hidden', sel.value !== 'custom');
+  $('#poolHostWrap')?.classList.toggle('hidden', isInf);
+  $('#poolUserWrap')?.classList.toggle('hidden', !(isInf || sel.value === 'custom'));
 }
-['poolSelect', 'poolHost', 'cmdWallet', 'cmdTemplate'].forEach(id =>
+['poolSelect', 'poolHost', 'cmdWallet', 'cmdTemplate', 'poolUser', 'workerName'].forEach(id =>
   document.getElementById(id)?.addEventListener('input', () => { renderPools(); loadCommands(); }));
 
 $('#poolStatusBtn').addEventListener('click', async () => {
   $('#poolStatus').textContent = 'проверка…';
+  const archived = $('#poolSelect').value === 'gram-pool';
   try {
-    const s = await api('/api/pool-status');
+    const s = await api('/api/pool-status?target=' + (archived ? 'gram-pool' : 'infinityton'));
     $('#poolStatus').textContent = s.reachable
-      ? `✅ pool.gramcoin.org доступен (HTTP ${s.status})`
+      ? `✅ ${archived ? 'pool.gramcoin.org' : 'infinityton.com'} доступен (HTTP ${s.status})`
       : `⚠ недоступен (${esc(s.error || 'ошибка сети')}) — проверьте интернет/блокировки, панель это не чинит`;
   } catch (e) { $('#poolStatus').textContent = '⚠ ' + e.message; }
 });
@@ -271,9 +285,35 @@ $('#withdrawBtn').addEventListener('click', async () => {
     state = data.state;
     msg.className = 'msg ok';
     msg.textContent = body.source === 'demo'
-      ? `🧪 Создана демо-заявка ${data.payout.id} — это тест формы, настоящие GRAM не отправляются. Майните на реальном агенте, чтобы выводить реальные монеты.`
-      : `✅ Заявка ${data.payout.id} создана и ждёт отправки оператором с пулового кошелька. Статус — в истории ниже и в CSV.`;
+      ? `🧪 Создана демо-заявка ${data.payout.id} — это тест формы, настоящие GRAM не отправляются. Майните через InfinityTON на реальном агенте, чтобы зарабатывать настоящие GRAM.`
+      : `✅ Заявка ${data.payout.id} создана (минимума нет). Для InfinityTON фактический вывод баланса пула — в боте @infiniteTON_bot на кошелёк регистрации; статус — в истории ниже и в CSV.`;
     render();
+  } catch (e) { msg.className = 'msg bad'; msg.textContent = '⛔ ' + e.message; }
+});
+
+/* ---------- синк баланса пула и ончейн-проверка ---------- */
+$('#poolSyncBtn')?.addEventListener('click', async () => {
+  const msg = $('#syncMsg');
+  try {
+    const amount = Number($('#poolBalanceInput').value);
+    const data = await api('/api/balance-sync', { method: 'POST', body: JSON.stringify({ amount }) });
+    state = data.state;
+    msg.className = 'msg ok';
+    msg.textContent = data.credited > 0
+      ? `✅ Зачислено +${fmt(data.credited, 6)} GRAM на реальный баланс (по балансу из бота пула).`
+      : 'Снимок баланса сохранён, прироста относительно прошлого нет.';
+    render();
+  } catch (e) { msg.className = 'msg bad'; msg.textContent = '⛔ ' + e.message; }
+});
+$('#onchainBtn')?.addEventListener('click', async () => {
+  const msg = $('#syncMsg');
+  msg.className = 'msg'; msg.textContent = 'Запрашиваю TonAPI…';
+  try {
+    const addr = $('#walletInput').value.trim() || (state && state.walletAddress) || '';
+    const s = await api('/api/onchain-balance?address=' + encodeURIComponent(addr));
+    if (!s.reachable) { msg.className = 'msg bad'; msg.textContent = '⚠ TonAPI недоступен: ' + (s.error || 'ошибка сети'); return; }
+    msg.className = 'msg ok';
+    msg.textContent = `🔍 Ончейн-баланс GRM на кошельке: ${fmt(s.grmBalance, 6)} GRM (jetton EQC4709…mG_O).`;
   } catch (e) { msg.className = 'msg bad'; msg.textContent = '⛔ ' + e.message; }
 });
 
@@ -302,7 +342,10 @@ function render(updateInputs = true) {
   const mining = state.servers.filter(s => s.mining);
   $('#serversBadge').textContent = mining.length + '/' + state.servers.length;
   $('#demoAccelLabel').textContent = state.demoAcceleration;
-  $('#minWithdrawLabel').textContent = state.minWithdraw;
+  const snapLabel = $('#poolSnapshotLabel');
+  if (snapLabel) snapLabel.textContent = state.poolSnapshot
+    ? `${fmt(state.poolSnapshot.amount, 6)} GRAM (${new Date(state.poolSnapshot.ts).toLocaleString('ru-RU')})`
+    : '—';
   $('#statBalance').textContent = fmt(b.realAvailable + b.demoAvailable);
   $('#statBalanceSub').textContent = `реальный: ${fmt(b.realAvailable)} · демо: ${fmt(b.demoAvailable)}`;
   $('#statHashrate').innerHTML = `${fmt(state.totalHashrate, 0)} <small>MH/s</small>`;

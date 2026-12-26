@@ -14,8 +14,11 @@ GRAM Miner Agent — запускается НА GPU-сервере (Colab / Kag
 
 Запуск (пример):
   python3 miner-agent.py --port 8765 --wallet UQ... \
-      --miner-cmd "./gram-mining-pool --address {wallet} --gpu-auto --miner cuda" \
+      --pool-user <username_из_бота> --worker rig1 \
+      --miner-cmd "./lolMiner --algo ETHASH --pool ethash.infinityton.com:4444 --user {poolUser}.{worker} --pass x" \
       --token "придумайте-секрет"
+
+Или одной командой (скачает lolMiner и запустит всё): см. agent/setup-and-mine.sh
 
 Консоль затем опрашивает http://<ваш-хост>:8765/stats . Если сервер за NAT
 (Colab/Kaggle), пробросьте порт туннелем, например:
@@ -32,6 +35,8 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 START_TS = time.time()
@@ -42,6 +47,7 @@ state = {
     "shares_rejected": 0,
     "hashrate_mhs": 0.0,  # MH/s, обновляется парсером лога / nvidia-smi утилизацией как фолбэк
     "balance_gram": None, # если зададите --balance-file с числом (баланс пула) — консоль начислит прирост
+    "balance_cache": {"val": None, "ts": 0.0},
     "lock": threading.Lock(),
     "args": None,
 }
@@ -125,16 +131,60 @@ def stop_miner():
     return {"ok": True}
 
 
-def read_balance():
-    path = state["args"].balance_file
-    if not path:
-        return None
-    try:
-        with open(path) as f:
-            return float(f.read().strip())
-    except Exception:
-        return None
+def _extract_balance(obj):
+    """Найти баланс пула в JSON любой разумной формы: {balanceGram|balance|available|amount: number}."""
+    if isinstance(obj, (int, float)):
+        return float(obj)
+    if isinstance(obj, dict):
+        for key in ("balanceGram", "balance_gram", "availableBalance", "available", "balance", "amount", "pendingBalance"):
+            v = obj.get(key)
+            if isinstance(v, (int, float)):
+                return float(v)
+            if isinstance(v, str):
+                try:
+                    return float(v)
+                except ValueError:
+                    pass
+        for v in obj.values():
+            found = _extract_balance(v)
+            if found is not None:
+                return found
+    if isinstance(obj, list):
+        for v in obj:
+            found = _extract_balance(v)
+            if found is not None:
+                return found
+    return None
 
+
+def read_balance():
+    args = state["args"]
+    if args.balance_file:
+        try:
+            with open(args.balance_file) as f:
+                return float(f.read().strip())
+        except Exception:
+            return None
+    url_tpl = args.balance_url
+    if not url_tpl:
+        return None
+    now = time.time()
+    cache = state["balance_cache"]
+    if cache["val"] is not None and now - cache["ts"] < 30:
+        return cache["val"]
+    url = (url_tpl
+           .replace("{wallet}", urllib.parse.quote(args.wallet or "", safe=""))
+           .replace("{poolUser}", urllib.parse.quote(args.pool_user or "", safe=""))
+           .replace("{worker}", urllib.parse.quote(args.worker or "rig1", safe="")))
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "gram-miner-agent/1.1", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            val = _extract_balance(json.loads(resp.read().decode("utf-8", "ignore")))
+        if val is not None:
+            cache["val"], cache["ts"] = val, now
+        return val
+    except Exception:
+        return cache["val"]
 
 def stats():
     name, temp, power, util = nvidia_smi()
@@ -205,7 +255,9 @@ class Handler(BaseHTTPRequestHandler):
             cmd = body.get("cmd") or state["args"].miner_cmd
             if not cmd:
                 return self._json(400, {"error": "Не задана команда майнера (--miner-cmd или поле cmd)"})
-            cmd = cmd.replace("{wallet}", state["args"].wallet or "<ВАШ_TON_АДРЕС>")
+            cmd = (cmd.replace("{wallet}", state["args"].wallet or "<ВАШ_TON_АДРЕС>")
+                      .replace("{poolUser}", state["args"].pool_user or "<USERNAME_ИЗ_БОТА>")
+                      .replace("{worker}", state["args"].worker or "rig1"))
             try:
                 return self._json(200, start_miner(cmd))
             except Exception as e:
@@ -228,6 +280,9 @@ def main():
     ap.add_argument("--token", default=os.environ.get("AGENT_TOKEN", ""), help="Секретный токен (рекомендуется)")
     ap.add_argument("--nominal-mhs", type=float, default=0, help="Номинальный хешрейт MH/s для фолбэка по утилизации GPU")
     ap.add_argument("--balance-file", default="", help="Файл с балансом пула в GRAM (число) — консоль начислит прирост")
+    ap.add_argument("--pool-user", default=os.environ.get("POOL_USER", ""), help="Username из Telegram-бота InfinityTON (подстановка {poolUser})")
+    ap.add_argument("--worker", default=os.environ.get("WORKER", "rig1"), help="Имя воркера (подстановка {worker})")
+    ap.add_argument("--balance-url", default=os.environ.get("BALANCE_URL", ""), help="URL API пула с балансом, {wallet}/{poolUser}/{worker} подставятся")
     args = ap.parse_args()
     state["args"] = args
     server = ThreadingHTTPServer((args.host, args.port), Handler)

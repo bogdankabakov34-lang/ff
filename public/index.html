@@ -29,9 +29,9 @@
   <section id="tab-overview" class="view">
     <div class="banner banner-amber" id="demoBanner">
       <b>Сейчас включён демо-майнинг.</b> Демо-узлы (T4/P100/RTX) и ускорение ×<span id="demoAccelLabel">60</span> — только для проверки интерфейса:
-      демо-GRAM <b>не являются настоящими монетами</b> и не выводятся в сеть. Настоящий майнинг начинается, когда вы добавите свой бесплатный
-      GPU (Colab/Kaggle/VPS), запустите на нём <code>agent/miner-agent.py</code> и подключите его URL во вкладке «GPU-серверы».
-      <button class="banner-x" id="demoBannerX" type="button" aria-label="Закрыть">✕</button>
+      демо-GRAM <b>не являются настоящими монетами</b>. Настоящий заработок GRAM — через пул <b>InfinityTON</b> (конвертирует Ethash/Etchash/KawPoW/kHeavyHash в GRAM):
+      регистрация в боте @infiniteTON_bot → setup-скрипт на своём бесплатном GPU → баланс пула синхронизируется в панель. Исходный PoW-майнинг GRM на гиверах завершён 30.09.2024.
+      </button>
     </div>
 
     <div class="stats-grid">
@@ -46,7 +46,7 @@
         <h2>Хешрейт и баланс в реальном времени</h2>
         <div class="row gap">
           <label class="inline-label">Курс GRAM, $</label>
-          <input id="priceInput" class="input small" type="number" step="0.001" min="0" value="0.03">
+          <input id="priceInput" class="input small" type="number" step="0.000001" min="0" value="0.000489">
           <button id="startAllBtn" class="btn btn-primary" type="button">▶ Старт на всех серверах</button>
           <button id="stopAllBtn" class="btn btn-danger" type="button">■ Стоп</button>
         </div>
@@ -63,13 +63,13 @@
       <div class="card">
         <h2>Как получить настоящие GRAM</h2>
         <ol class="steps">
-          <li>Возьмите бесплатный GPU: <b>Colab</b> (T4) или <b>Kaggle</b> (P100/T4×2) — свои аккаунты, вкладка «Бесплатные GPU».</li>
-          <li>Запустите на нём агента и майнер — готовые команды во вкладке «Майнер и команды».</li>
-          <li>Пробросьте агента через туннель (cloudflared/ngrok), вставьте URL + токен во вкладке «GPU-серверы».</li>
-          <li>Укажите свой TON-адрес, запустите майнинг. Награду начисляет <b>пул</b>, не эта панель.</li>
-          <li>Вывод — во вкладке «Кошелёк»: минимум 10 GRAM, заявка уходит оператору пула/выплат.</li>
+          <li>Зарегистрируйтесь в пуле <b>InfinityTON</b>: Telegram-бот <a href="https://t.me/infiniteTON_bot" target="_blank" rel="noopener">@infiniteTON_bot</a> → укажите свой TON-адрес для выплат, получите username пула.</li>
+          <li>Возьмите бесплатный GPU: <b>Colab</b> (T4) или <b>Kaggle</b> (P100/T4×2) — вкладка «Бесплатные GPU».</li>
+          <li>На GPU запустите <code>agent/setup-and-mine.sh</code> (скачает lolMiner и стартует майнер) — команды во вкладке «Майнер и команды».</li>
+          <li>Пробросьте агента через туннель, вставьте URL + токен во вкладке «GPU-серверы», баланс из бота пула внесите синком во вкладке «Кошелёк». Награду начисляет <b>пул</b>, не панель.</li>
+          <li>Вывод — в боте пула на кошелёк регистрации; в панели заявка создаётся <b>без минимума</b> на любую сумму.</li>
         </ol>
-        <p class="muted small">⚠️ GRAM через PoW-гиверы ограничен и может быть исчерпан — перед долгим майнингом проверьте статус пула. Панель не гарантирует доход и никогда не просит seed-фразу.</p>
+        <p class="muted small">⚠️ Исходный майнинг GRM на PoW-гиверах завершён 30.09.2024 (остаток сожжён). Доход зависит от курса конвертации пула и может быть нулевым. Панель не гарантирует прибыль и никогда не просит seed-фразу.</p>
       </div>
     </div>
   </section>
@@ -112,27 +112,35 @@
   <!-- ======= МАЙНЕР / КОМАНДЫ ======= -->
   <section id="tab-miner" class="view hidden">
     <div class="card">
-      <h2>Настройка майнера GRAM</h2>
+      <h2>Настройка реального майнинга GRAM (InfinityTON → GRAM)</h2>
+      <p class="muted small">Шаг 0: в Telegram откройте <a href="https://t.me/infiniteTON_bot" target="_blank" rel="noopener">@infiniteTON_bot</a>, зарегистрируйтесь и укажите TON-адрес для выплат — бот выдаст username пула. Исходный PoW GRM на гиверах завершён 30.09.2024, поэтому заработок идёт через конвертацию пулом хэшей Ethash/Etchash/KawPoW/kHeavyHash.</p>
       <div class="form-grid">
-        <label>Пул / майнер
+        <label>Алгоритм / пул InfinityTON
           <select id="poolSelect" class="input"></select></label>
-        <label>Хост:порт пула (для lolMiner / своего шаблона)
+        <label id="poolUserWrap">Username из бота + worker
+          <input id="poolUser" class="input" placeholder="мой_username"><input id="workerName" class="input" style="margin-top:6px" value="rig1" placeholder="worker (rig1)"></label>
+        <label id="poolHostWrap">Хост:порт пула (для lolMiner legacy / своего шаблона)
           <input id="poolHost" class="input" value="eu.icemining.ca:26333" placeholder="eu.icemining.ca:26333"></label>
-        <label class="span2">TON-адрес для майнинга (подставится ваш сохранённый кошелёк)
+        <label>TON-адрес для выплат (подставится сохранённый кошелёк)
           <input id="cmdWallet" class="input" placeholder="UQ… (48 символов) — или заполнится из вкладки «Кошелёк»"></label>
-        <label class="span-fill hidden" id="templateWrap">Шаблон команды ({wallet} и {pool} заменятся)
-          <input id="cmdTemplate" class="input" placeholder="./my-miner --pool {pool} --user {wallet}"></label>
+        <label class="span-fill hidden" id="templateWrap">Шаблон команды ({wallet}, {pool}, {poolUser}, {worker} заменятся)
+          <input id="cmdTemplate" class="input" placeholder="./my-miner --pool {pool} --user {poolUser}.{worker}"></label>
       </div>
       <p class="muted small" id="poolNote"></p>
       <div class="row gap">
-        <button id="poolStatusBtn" class="btn" type="button">🔎 Проверить доступность pool.gramcoin.org</button>
+        <button id="poolStatusBtn" class="btn" type="button">🔎 Проверить доступность infinityton.com</button>
         <span id="poolStatus" class="muted small"></span>
       </div>
-      <h3>Linux / Colab / Kaggle (bash)</h3>
+      <h3>⚡ Полная установка в одну команду (lolMiner + агент + майнер)</h3>
+      <pre class="code" id="cmdSetup"></pre>
+      <div class="row gap">
+        <button class="btn" data-copy="#cmdSetup" type="button">📋 Копировать setup</button>
+        <a class="btn" id="dlSh" href="#" download>⬇ Скачать setup .sh</a>
+      </div>
+      <h3>Только команда майнера (если lolMiner уже установлен)</h3>
       <pre class="code" id="cmdLinux"></pre>
       <div class="row gap">
         <button class="btn" data-copy="#cmdLinux" type="button">📋 Копировать</button>
-        <a class="btn" id="dlSh" href="#" download>⬇ Скачать .sh</a>
       </div>
       <h3>Colab — готовая ячейка</h3>
       <pre class="code" id="cmdColab"></pre>
@@ -143,7 +151,7 @@
         <button class="btn" data-copy="#cmdWin" type="button">📋 Копировать</button>
         <a class="btn" id="dlBat" href="#" download>⬇ Скачать .bat</a>
       </div>
-      <p class="muted small">Команда Gram Mining Pool (<code>curl -L https://pool.gramcoin.org/download.bash | bash</code> и <code>./gram-mining-pool --address … --gpu-auto --miner cuda</code>) — из документации пула. Для lolMiner сверьтесь с <code>--help</code> вашей версии: параметры пулов меняются.</p>
+      <p class="muted small">Эндпоинты InfinityTON: ethash.infinityton.com:4444 · etchash.infinityton.com:4445 · kawpow.infinityton.com:4446 · kheavyhash.infinityton.com:4447 (user = username.worker из бота, password x). Для lolMiner сверьтесь с <code>--help</code> вашей версии.</p>
     </div>
 
     <div class="card">
@@ -174,6 +182,15 @@
           <div><dt>Демо (тестовый, не монеты)</dt><dd id="balDemo">0 GRAM</dd></div>
           <div><dt>В заявках на вывод</dt><dd id="balPending">0 GRAM</dd></div>
         </dl>
+        <h3>Синхронизация с пулом InfinityTON</h3>
+        <p class="muted small">Откройте <a href="https://t.me/infiniteTON_bot" target="_blank" rel="noopener">@infiniteTON_bot</a>, посмотрите текущий баланс пула и введите его сюда — прирост зачислится на реальный баланс панели. Последний снимок: <span id="poolSnapshotLabel">—</span></p>
+        <label>Баланс пула сейчас, GRAM
+          <input id="poolBalanceInput" class="input" type="number" step="0.000000001" min="0" placeholder="например, 12.5"></label>
+        <div class="row gap">
+          <button id="poolSyncBtn" class="btn btn-primary" type="button">🔄 Учесть баланс пула</button>
+          <button id="onchainBtn" class="btn" type="button">🔍 Проверить GRM на кошельке (ончейн)</button>
+        </div>
+        <div id="syncMsg" class="msg"></div>
       </div>
 
       <div class="card">
@@ -183,14 +200,15 @@
             <option value="real">Реальный баланс</option>
             <option value="demo">Демо-баланс (тест формы, монеты не уйдут)</option>
           </select></label>
-        <label>Сумма, GRAM (минимум <span id="minWithdrawLabel">10</span>)
-          <input id="withdrawAmount" class="input" type="number" min="10" step="0.0001" placeholder="10"></label>
+        <label>Сумма, GRAM — без минимума, любая положительная
+          <input id="withdrawAmount" class="input" type="number" min="0" step="any" placeholder="например, 0.5"></label>
         <label>Адрес получения
           <input id="withdrawAddress" class="input" placeholder="По умолчанию — сохранённый кошелёк"></label>
         <button id="withdrawBtn" class="btn btn-primary" type="button" style="margin-top:10px">↗ Создать заявку на вывод</button>
         <div id="withdrawMsg" class="msg"></div>
-        <p class="muted small">Реальная заявка попадает в «очередь оператора»: оператор отправляет GRAM с пулового кошелька вручную (это защищает от кражи ключей через панель) и проставляет tx-ссылку в CSV-экспорте. Демо-заявки помечены DEMO и в сеть не отправляются.</p>
+        <p class="muted small">Минимума в панели нет. Реальная заявка попадает в «очередь оператора» (для InfinityTON фактический вывод баланса пула делается в боте @infiniteTON_bot на кошелёк, указанный при регистрации). Демо-заявки помечены DEMO и в сеть не отправляются.</p>
         <div class="row gap">
+          <a class="btn btn-primary" href="https://t.me/infiniteTON_bot" target="_blank" rel="noopener">↗ Вывод из InfinityTON (бот)</a>
           <a class="btn" id="exportCsv" href="/api/payouts/export.csv">⬇ Экспорт выплат CSV</a>
         </div>
       </div>
@@ -202,7 +220,7 @@
   </section>
 </main>
 
-<footer class="footer">GRAM Miner Console · демо-доход ≠ настоящие GRAM · награду начисляет пул/гивер · не является финансовой рекомендацией</footer>
+<footer class="footer">GRAM Miner Console · демо-доход ≠ настоящие GRAM · реальный GRAM начисляет пул InfinityTON (конвертация хэшей) · не является финансовой рекомендацией</footer>
 <div id="toasts" class="toasts"></div>
 <script src="app.js"></script>
 </body>
