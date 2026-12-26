@@ -1,196 +1,209 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-    <title>KABLAN – социальная сеть</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-    <link rel="stylesheet" href="/style.css">
-    <script src="/socket.io/socket.io.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRAM Miner Console — бесплатные GPU, майнинг GRAM, вывод на кошелёк</title>
+<meta name="description" content="Панель: подключение бесплатных GPU (Colab, Kaggle и др.), майнинг GRAM реальным майнером на вашем агенте, баланс и вывод на TON-кошелёк.">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
-    <!-- Авторизация -->
-    <div id="authPanel" class="auth-container">
-        <div class="card auth-card">
-            <h2>KABLAN</h2>
-            <div class="tabs">
-                <button id="loginTab" class="tab active">Вход</button>
-                <button id="registerTab" class="tab">Регистрация</button>
-            </div>
-            <form id="loginForm">
-                <input type="text" id="loginUsername" placeholder="Логин или Email" required>
-                <input type="password" id="loginPassword" placeholder="Пароль" required>
-                <button type="submit">Войти</button>
-                <div class="error-message" id="loginError"></div>
-            </form>
-            <form id="registerForm" style="display:none;">
-                <input type="text" id="regFullname" placeholder="Полное имя" required>
-                <input type="text" id="regUsername" placeholder="Логин" required>
-                <input type="email" id="regEmail" placeholder="Email" required>
-                <input type="password" id="regPassword" placeholder="Пароль" required>
-                <button type="submit">Зарегистрироваться</button>
-                <div class="error-message" id="regError"></div>
-            </form>
-        </div>
+<header class="topbar">
+  <div class="brand"><span class="logo">⛏️</span><div><div class="brand-name">GRAM Miner Console</div><div class="brand-sub">бесплатные GPU · майнинг GRAM · вывод на кошелёк</div></div></div>
+  <div class="top-actions">
+    <span id="netChip" class="chip chip-warn">● демо-режим</span>
+    <button id="walletChip" class="chip chip-btn" type="button">👛 кошелёк не задан</button>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab active" data-tab="overview" type="button">📊 Обзор</button>
+  <button class="tab" data-tab="servers" type="button">🖥️ GPU-серверы <span id="serversBadge" class="badge">0</span></button>
+  <button class="tab" data-tab="free" type="button">🆓 Бесплатные GPU</button>
+  <button class="tab" data-tab="miner" type="button">🧑‍💻 Майнер и команды</button>
+  <button class="tab" data-tab="wallet" type="button">👛 Кошелёк и вывод</button>
+</nav>
+
+<main>
+  <!-- ======= ОБЗОР ======= -->
+  <section id="tab-overview" class="view">
+    <div class="banner banner-amber" id="demoBanner">
+      <b>Сейчас включён демо-майнинг.</b> Демо-узлы (T4/P100/RTX) и ускорение ×<span id="demoAccelLabel">60</span> — только для проверки интерфейса:
+      демо-GRAM <b>не являются настоящими монетами</b> и не выводятся в сеть. Настоящий майнинг начинается, когда вы добавите свой бесплатный
+      GPU (Colab/Kaggle/VPS), запустите на нём <code>agent/miner-agent.py</code> и подключите его URL во вкладке «GPU-серверы».
+      <button class="banner-x" id="demoBannerX" type="button" aria-label="Закрыть">✕</button>
     </div>
 
-    <!-- Основное приложение -->
-    <div id="mainApp" style="display:none;">
-        <div class="app-header">
-            <div class="logo">KABLAN</div>
-            <div class="header-actions">
-                <button id="themeToggle" class="theme-btn"><i class="fas fa-moon"></i></button>
-                <div class="user-info">
-                    <span id="userFullname"></span>
-                    <img id="userAvatarSmall" class="avatar-small" style="cursor:pointer;" title="Редактировать профиль">
-                    <button id="logoutBtn" class="logout-btn"><i class="fas fa-sign-out-alt"></i> Выйти</button>
-                </div>
-            </div>
-        </div>
-        <div class="container">
-            <!-- Левая боковая панель -->
-            <aside class="sidebar">
-                <div class="card profile-sidebar">
-                    <img id="profileAvatar" class="avatar-lg" style="cursor:pointer;" title="Изменить аватар">
-                    <h3 id="profileName"></h3>
-                    <p>@<span id="profileUsername"></span></p>
-                    <div class="stats">
-                        <div><strong id="postsCount">0</strong> постов</div>
-                        <div><strong id="followersCount">0</strong> подписчиков</div>
-                        <div><strong id="followingCount">0</strong> подписок</div>
-                    </div>
-                    <button id="editProfileBtn" class="edit-profile-btn"><i class="fas fa-edit"></i> Редактировать</button>
-                </div>
-                <div class="card" style="margin-top: 20px;">
-                    <h4><i class="fas fa-search"></i> Найти друзей</h4>
-                    <input type="text" id="searchUser" placeholder="Имя или логин" class="search-input">
-                    <div id="searchResults" class="search-results"></div>
-                </div>
-            </aside>
-
-            <!-- Центральная область -->
-            <main class="feed">
-                <div class="feed-tabs">
-                    <button class="tab-btn active" data-tab="feed">Лента</button>
-                    <button class="tab-btn" data-tab="communities">Сообщества</button>
-                    <button class="tab-btn" data-tab="messages">Сообщения</button>
-                </div>
-
-                <!-- Лента -->
-                <div id="feedView">
-                    <div class="card create-post">
-                        <textarea id="postContent" placeholder="Что нового?" rows="2"></textarea>
-                        <div class="media-upload">
-                            <input type="file" id="postMedia" accept="image/*,video/*" style="display:none;">
-                            <button type="button" id="attachMediaBtn" class="btn-secondary"><i class="fas fa-paperclip"></i> Прикрепить фото/видео</button>
-                            <div id="mediaPreview" style="margin-top: 8px;"></div>
-                        </div>
-                        <button id="publishPostBtn" class="btn-primary"><i class="fas fa-paper-plane"></i> Опубликовать</button>
-                    </div>
-                    <div id="postsList"></div>
-                </div>
-
-                <!-- Сообщества -->
-                <div id="communitiesView" style="display:none;">
-                    <div class="card">
-                        <h3>Создать сообщество</h3>
-                        <input type="text" id="communityName" placeholder="Название">
-                        <textarea id="communityDesc" placeholder="Описание"></textarea>
-                        <label style="display: flex; gap: 8px; align-items: center; margin: 8px 0;">
-                            <input type="checkbox" id="communityPrivate"> Закрытое (требуется пароль)
-                        </label>
-                        <input type="password" id="communityPassword" placeholder="Пароль" style="display:none;">
-                        <button id="createCommunityBtn" class="btn-primary">Создать</button>
-                    </div>
-                    <div class="card">
-                        <h4><i class="fas fa-search"></i> Поиск сообществ</h4>
-                        <input type="text" id="communitySearch" placeholder="Введите название..." class="search-input">
-                    </div>
-                    <div id="communitiesContainer"></div>
-                    <div id="selectedCommunityView" style="display:none;">
-                        <button id="backToCommunitiesBtn" class="btn-secondary">← Назад к сообществам</button>
-                        <div id="communityPostsList"></div>
-                        <div class="card create-post">
-                            <textarea id="communityPostContent" placeholder="Написать пост в сообщество..." rows="2"></textarea>
-                            <div class="media-upload">
-                                <input type="file" id="communityMedia" accept="image/*,video/*" style="display:none;">
-                                <button type="button" id="attachCommunityMediaBtn" class="btn-secondary"><i class="fas fa-paperclip"></i> Прикрепить фото/видео</button>
-                                <div id="communityMediaPreview" style="margin-top: 8px;"></div>
-                            </div>
-                            <button id="publishCommunityPostBtn" class="btn-primary">Опубликовать в сообществе</button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Личные сообщения -->
-                <div id="messagesView" style="display:none;">
-                    <div class="messages-layout">
-                        <div class="dialogs-list" id="dialogsList"></div>
-                        <div class="chat-area">
-                            <div class="chat-header" style="display: flex; justify-content: space-between; padding: 10px; border-bottom: 1px solid var(--border-color);">
-                                <span id="chatUserName"></span>
-                                <button id="startCallBtn" class="btn-secondary" style="width: auto;"><i class="fas fa-phone"></i> Звонок</button>
-                            </div>
-                            <div id="chatMessages"></div>
-                            <div id="chatForm" style="display:none;">
-                                <input type="text" id="messageInput" placeholder="Ваше сообщение...">
-                                <button id="sendMessageBtn" class="btn-primary">Отправить</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </main>
-
-            <!-- Правая панель -->
-            <aside class="right-sidebar">
-                <div class="card">
-                    <h4><i class="fas fa-comment-dots"></i> Личные сообщения</h4>
-                    <div id="quickDialogs" style="max-height: 200px; overflow-y: auto;"></div>
-                </div>
-                <div class="card" style="margin-top: 20px;">
-                    <h4><i class="fas fa-users"></i> Популярные сообщества</h4>
-                    <div id="quickCommunities"></div>
-                </div>
-                <div class="card" style="margin-top: 20px;">
-                    <h4><i class="fas fa-fire"></i> Популярное (за неделю)</h4>
-                    <div id="trendingPosts"></div>
-                </div>
-            </aside>
-        </div>
+    <div class="stats-grid">
+      <div class="card stat"><div class="stat-label">Баланс GRAM (всего доступно)</div><div class="stat-value" id="statBalance">0.0000</div><div class="stat-sub" id="statBalanceSub">реальный: 0 · демо: 0</div></div>
+      <div class="card stat"><div class="stat-label">Хешрейт сейчас</div><div class="stat-value" id="statHashrate">0 <small>MH/s</small></div><div class="stat-sub" id="statHashrateSub">серверов в майнинге: 0</div></div>
+      <div class="card stat"><div class="stat-label">Оценка добычи</div><div class="stat-value" id="statPerHour">0 GRAM/ч</div><div class="stat-sub" id="statUsd">≈ $0.00 при заданном курсе</div></div>
+      <div class="card stat"><div class="stat-label">Шаров принято / отклонено</div><div class="stat-value" id="statShares">0 / 0</div><div class="stat-sub" id="statEarned">заработано всего: 0 GRAM</div></div>
     </div>
-</div>
 
-<!-- Модальное окно редактирования профиля -->
-<div id="editProfileModal" class="modal" style="display:none;">
-    <div class="modal-content">
-        <span class="close">&times;</span>
-        <h3>Редактировать профиль</h3>
-        <label>Фото профиля:</label>
-        <input type="file" id="avatarUpload" accept="image/*">
-        <img id="previewAvatar" style="width:100px; border-radius:50%; margin:10px 0;">
-        <label>Полное имя:</label>
-        <input type="text" id="editFullname">
-        <label>О себе:</label>
-        <textarea id="editBio" rows="3"></textarea>
-        <button id="saveProfileBtn" class="btn-primary">Сохранить</button>
-    </div>
-</div>
-
-<!-- Модальное окно звонка -->
-<div id="callModal" class="modal" style="display:none;">
-    <div class="modal-content call-modal">
-        <div class="call-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-            <span id="callWithName"></span>
-            <button id="hangupCallBtn" class="btn-danger" style="background:#d9534f;"><i class="fas fa-phone-slash"></i> Завершить</button>
+    <div class="card">
+      <div class="card-head">
+        <h2>Хешрейт и баланс в реальном времени</h2>
+        <div class="row gap">
+          <label class="inline-label">Курс GRAM, $</label>
+          <input id="priceInput" class="input small" type="number" step="0.001" min="0" value="0.03">
+          <button id="startAllBtn" class="btn btn-primary" type="button">▶ Старт на всех серверах</button>
+          <button id="stopAllBtn" class="btn btn-danger" type="button">■ Стоп</button>
         </div>
-        <div class="video-container" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-            <video id="localVideo" autoplay muted style="width:100%; background:#000; border-radius:12px;"></video>
-            <video id="remoteVideo" autoplay style="width:100%; background:#000; border-radius:12px;"></video>
-        </div>
+      </div>
+      <canvas id="chart" width="1000" height="240" style="width:100%;height:220px"></canvas>
+      <div class="chart-legend"><span class="lg lg-hash"></span> MH/s <span class="lg lg-bal"></span> баланс GRAM (правая шкала)</div>
     </div>
-</div>
 
-<script src="/app.js"></script>
+    <div class="grid-2">
+      <div class="card">
+        <h2>События</h2>
+        <div id="events" class="events"><div class="muted">Пока пусто.</div></div>
+      </div>
+      <div class="card">
+        <h2>Как получить настоящие GRAM</h2>
+        <ol class="steps">
+          <li>Возьмите бесплатный GPU: <b>Colab</b> (T4) или <b>Kaggle</b> (P100/T4×2) — свои аккаунты, вкладка «Бесплатные GPU».</li>
+          <li>Запустите на нём агента и майнер — готовые команды во вкладке «Майнер и команды».</li>
+          <li>Пробросьте агента через туннель (cloudflared/ngrok), вставьте URL + токен во вкладке «GPU-серверы».</li>
+          <li>Укажите свой TON-адрес, запустите майнинг. Награду начисляет <b>пул</b>, не эта панель.</li>
+          <li>Вывод — во вкладке «Кошелёк»: минимум 10 GRAM, заявка уходит оператору пула/выплат.</li>
+        </ol>
+        <p class="muted small">⚠️ GRAM через PoW-гиверы ограничен и может быть исчерпан — перед долгим майнингом проверьте статус пула. Панель не гарантирует доход и никогда не просит seed-фразу.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======= СЕРВЕРЫ ======= -->
+  <section id="tab-servers" class="view hidden">
+    <div class="card">
+      <h2>Подключить свой GPU-сервер</h2>
+      <p class="muted small">Подключаются только <b>ваши</b> серверы: вы запускаете на бесплатном GPU файл <code>agent/miner-agent.py</code> (см. вкладку «Бесплатные GPU»), пробрасываете его туннелем и вставляете сюда https-URL и токен. Пароли и seed-фразы вводить <b>нельзя и не нужно</b> — панель их не принимает.</p>
+      <form id="addServerForm" class="form-grid">
+        <label>Название<input id="srvName" class="input" required placeholder="Мой Colab T4"></label>
+        <label>Провайдер
+          <select id="srvProvider" class="input">
+            <option>Google Colab</option><option>Kaggle</option><option>Мой VPS</option>
+            <option>Мой компьютер</option><option>Lightning AI</option><option>Hugging Face</option><option>Другое</option>
+          </select></label>
+        <label>GPU<input id="srvGpu" class="input" placeholder="NVIDIA Tesla T4 · 16 GB"></label>
+        <label>Хешрейт, MH/s<input id="srvHashrate" class="input" type="number" min="1" value="100"></label>
+        <label class="span2">Agent URL (https://… туннеля) — пусто = демо-узел
+          <input id="srvUrl" class="input" placeholder="https://abc.trycloudflare.com"></label>
+        <label>Токен агента<input id="srvToken" class="input" placeholder="необязательно, но рекомендуется"></label>
+        <div class="form-actions"><button class="btn btn-primary" type="submit">➕ Добавить сервер</button></div>
+      </form>
+    </div>
+    <div id="serversGrid" class="servers-grid"></div>
+  </section>
+
+  <!-- ======= БЕСПЛАТНЫЕ GPU ======= -->
+  <section id="tab-free" class="view hidden">
+    <p class="muted">«Открытых чужих GPU с паролями» не существует в легальном поле: бесплатные GPU дают провайдеры <b>на ваш аккаунт</b>. Ниже — рабочие бесплатные варианты и точная последовательность подключения агента к каждому.</p>
+    <div class="servers-grid" id="freeGrid"></div>
+    <div class="card">
+      <h3>Команда туннеля для агента (выполняется на том же GPU после запуска агента)</h3>
+      <pre class="code" id="tunnelCmd"></pre>
+      <button class="btn" data-copy="#tunnelCmd" type="button">📋 Копировать</button>
+      <p class="muted small">Выданный туннелем https-URL вставьте в форму «Подключить свой GPU-сервер». Токен агента задаётся при запуске <code>--token</code> и тот же указывается в панели.</p>
+    </div>
+  </section>
+
+  <!-- ======= МАЙНЕР / КОМАНДЫ ======= -->
+  <section id="tab-miner" class="view hidden">
+    <div class="card">
+      <h2>Настройка майнера GRAM</h2>
+      <div class="form-grid">
+        <label>Пул / майнер
+          <select id="poolSelect" class="input"></select></label>
+        <label>Хост:порт пула (для lolMiner / своего шаблона)
+          <input id="poolHost" class="input" value="eu.icemining.ca:26333" placeholder="eu.icemining.ca:26333"></label>
+        <label class="span2">TON-адрес для майнинга (подставится ваш сохранённый кошелёк)
+          <input id="cmdWallet" class="input" placeholder="UQ… (48 символов) — или заполнится из вкладки «Кошелёк»"></label>
+        <label class="span-fill hidden" id="templateWrap">Шаблон команды ({wallet} и {pool} заменятся)
+          <input id="cmdTemplate" class="input" placeholder="./my-miner --pool {pool} --user {wallet}"></label>
+      </div>
+      <p class="muted small" id="poolNote"></p>
+      <div class="row gap">
+        <button id="poolStatusBtn" class="btn" type="button">🔎 Проверить доступность pool.gramcoin.org</button>
+        <span id="poolStatus" class="muted small"></span>
+      </div>
+      <h3>Linux / Colab / Kaggle (bash)</h3>
+      <pre class="code" id="cmdLinux"></pre>
+      <div class="row gap">
+        <button class="btn" data-copy="#cmdLinux" type="button">📋 Копировать</button>
+        <a class="btn" id="dlSh" href="#" download>⬇ Скачать .sh</a>
+      </div>
+      <h3>Colab — готовая ячейка</h3>
+      <pre class="code" id="cmdColab"></pre>
+      <button class="btn" data-copy="#cmdColab" type="button">📋 Копировать ячейку</button>
+      <h3>Windows (.bat)</h3>
+      <pre class="code" id="cmdWin"></pre>
+      <div class="row gap">
+        <button class="btn" data-copy="#cmdWin" type="button">📋 Копировать</button>
+        <a class="btn" id="dlBat" href="#" download>⬇ Скачать .bat</a>
+      </div>
+      <p class="muted small">Команда Gram Mining Pool (<code>curl -L https://pool.gramcoin.org/download.bash | bash</code> и <code>./gram-mining-pool --address … --gpu-auto --miner cuda</code>) — из документации пула. Для lolMiner сверьтесь с <code>--help</code> вашей версии: параметры пулов меняются.</p>
+    </div>
+
+    <div class="card">
+      <h2>Агент для GPU-сервера (agent/miner-agent.py)</h2>
+      <p class="muted small">Этот скрипт запускается <b>на самом GPU</b>: он стартует майнер и отдаёт панели статистику. Агент — в репозитории, файл <code>agent/miner-agent.py</code> (Python 3, только стандартная библиотека).</p>
+      <pre class="code" id="agentCmd"></pre>
+      <button class="btn" data-copy="#agentCmd" type="button">📋 Копировать команду запуска агента</button>
+    </div>
+  </section>
+
+  <!-- ======= КОШЕЛЁК ======= -->
+  <section id="tab-wallet" class="view hidden">
+    <div class="grid-2">
+      <div class="card">
+        <h2>TON-кошелёк для выплат</h2>
+        <label>Адрес кошелька (Tonkeeper / MyTonWallet / Telegram Wallet)
+          <input id="walletInput" class="input" placeholder="UQ… или EQ… (48 символов)"></label>
+        <div class="row gap" style="margin-top:10px">
+          <button id="saveWalletBtn" class="btn btn-primary" type="button">💾 Сохранить адрес</button>
+          <a class="btn" href="https://tonkeeper.com" target="_blank" rel="noopener">Взять Tonkeeper ↗</a>
+          <a class="btn" href="https://wallet.tg" target="_blank" rel="noopener">Telegram Wallet ↗</a>
+        </div>
+        <div id="walletMsg" class="msg"></div>
+        <p class="muted small">⛔ Никогда не вводите seed-фразу или ключи — ни здесь, ни в любом «майнере». Для приёма GRAM нужен только публичный адрес. Новый кошелёк активируется отправкой на него небольшой суммы TON.</p>
+        <h3>Баланс</h3>
+        <dl class="balance-list">
+          <div><dt>Реальный (подтверждён пулом/агентом)</dt><dd id="balReal">0 GRAM</dd></div>
+          <div><dt>Демо (тестовый, не монеты)</dt><dd id="balDemo">0 GRAM</dd></div>
+          <div><dt>В заявках на вывод</dt><dd id="balPending">0 GRAM</dd></div>
+        </dl>
+      </div>
+
+      <div class="card">
+        <h2>Вывести GRAM</h2>
+        <label>Источник средств
+          <select id="withdrawSource" class="input">
+            <option value="real">Реальный баланс</option>
+            <option value="demo">Демо-баланс (тест формы, монеты не уйдут)</option>
+          </select></label>
+        <label>Сумма, GRAM (минимум <span id="minWithdrawLabel">10</span>)
+          <input id="withdrawAmount" class="input" type="number" min="10" step="0.0001" placeholder="10"></label>
+        <label>Адрес получения
+          <input id="withdrawAddress" class="input" placeholder="По умолчанию — сохранённый кошелёк"></label>
+        <button id="withdrawBtn" class="btn btn-primary" type="button" style="margin-top:10px">↗ Создать заявку на вывод</button>
+        <div id="withdrawMsg" class="msg"></div>
+        <p class="muted small">Реальная заявка попадает в «очередь оператора»: оператор отправляет GRAM с пулового кошелька вручную (это защищает от кражи ключей через панель) и проставляет tx-ссылку в CSV-экспорте. Демо-заявки помечены DEMO и в сеть не отправляются.</p>
+        <div class="row gap">
+          <a class="btn" id="exportCsv" href="/api/payouts/export.csv">⬇ Экспорт выплат CSV</a>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>История выводов</h2>
+      <div id="payouts"><div class="muted">Заявок пока нет.</div></div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">GRAM Miner Console · демо-доход ≠ настоящие GRAM · награду начисляет пул/гивер · не является финансовой рекомендацией</footer>
+<div id="toasts" class="toasts"></div>
+<script src="app.js"></script>
 </body>
 </html>

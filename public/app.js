@@ -1,1009 +1,366 @@
-// Глобальные переменные
-let currentUser = null;
-let currentCommunityId = null;
-let currentChatUserId = null;
-let allCommunities = [];
-let currentPostMedia = null;
-let currentCommunityPostMedia = null;
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+let state = null;
+let lastCommands = null;
 
-// WebRTC переменные
-let localStream = null;
-let peerConnection = null;
-let socket = null;
-let currentCallUserId = null;
+const FREE_GPUS = [
+  {
+    name: 'Google Colab', badge: 'GPU T4 · 16 GB', url: 'https://colab.research.google.com',
+    limits: 'Бесплатный тариф: GPU T4, сессии ограничены по времени (обычно до ~12 ч) и могут прерываться. Нужен Google-аккаунт.',
+    steps: ['Runtime → Change runtime type → GPU (T4).', 'Ячейка 1: !nvidia-smi — проверить GPU.', 'Ячейка 2: команда майнера из вкладки «Майнер и команды».', 'Ячейка 3: агент + туннель (cloudflared) — URL вставить в «GPU-серверы».'],
+  },
+  {
+    name: 'Kaggle Notebooks', badge: 'GPU P100 / T4×2', url: 'https://www.kaggle.com/code',
+    limits: 'Бесплатный тариф: до ~30 GPU-часов в неделю суммарно, сессии до ~9–12 ч. Нужен аккаунт Kaggle и подтверждение телефона.',
+    steps: ['New Notebook → Settings → Accelerator: GPU P100 или T4×2.', 'Проверьте !nvidia-smi.', 'Запустите майнер и агента тем же способом, что и в Colab.', 'Сессия завершается по таймеру — баланс пула сохраняйте на кошелёк заранее.'],
+  },
+  {
+    name: 'Lightning AI', badge: 'Free кредиты', url: 'https://lightning.ai',
+    limits: 'Стартовый бесплатный баланс/часы студии; объём зависит от тарифа на момент регистрации — проверяйте на сайте.',
+    steps: ['Создайте Studio с GPU.', 'В терминале запустите майнер и агента.', 'Пробросьте порт агента туннелем, URL — в панель.'],
+  },
+  {
+    name: 'Hugging Face Spaces', badge: 'малые GPU', url: 'https://huggingface.co/spaces',
+    limits: 'Бесплатные Spaces дают ограниченные CPU/GPU-ресурсы; для майнинга подходит слабо (память/время режут сон). Годится для проверки агента.',
+    steps: ['Создайте свой Space.', 'Запустите агента как часть приложения Space.', 'Уточните публичный URL Space и используйте его как Agent URL.'],
+  },
+];
 
-// DOM элементы
-const authPanel = document.getElementById('authPanel');
-const mainApp = document.getElementById('mainApp');
-const loginForm = document.getElementById('loginForm');
-const registerForm = document.getElementById('registerForm');
-const loginError = document.getElementById('loginError');
-const regError = document.getElementById('regError');
-const logoutBtn = document.getElementById('logoutBtn');
-const postContent = document.getElementById('postContent');
-const publishPostBtn = document.getElementById('publishPostBtn');
-const postsList = document.getElementById('postsList');
-const profileNameSpan = document.getElementById('profileName');
-const profileUsernameSpan = document.getElementById('profileUsername');
-const profileAvatar = document.getElementById('profileAvatar');
-const userFullname = document.getElementById('userFullname');
-const userAvatarSmall = document.getElementById('userAvatarSmall');
-const postsCountSpan = document.getElementById('postsCount');
-const followersCountSpan = document.getElementById('followersCount');
-const followingCountSpan = document.getElementById('followingCount');
-const searchUserInput = document.getElementById('searchUser');
-const searchResultsDiv = document.getElementById('searchResults');
-const communitiesContainer = document.getElementById('communitiesContainer');
-const createCommunityBtn = document.getElementById('createCommunityBtn');
-const communityName = document.getElementById('communityName');
-const communityDesc = document.getElementById('communityDesc');
-const communityPrivate = document.getElementById('communityPrivate');
-const communityPassword = document.getElementById('communityPassword');
-const dialogsListEl = document.getElementById('dialogsList');
-const chatMessagesDiv = document.getElementById('chatMessages');
-const chatForm = document.getElementById('chatForm');
-const messageInput = document.getElementById('messageInput');
-const sendMessageBtn = document.getElementById('sendMessageBtn');
-const editProfileBtn = document.getElementById('editProfileBtn');
-const editProfileModal = document.getElementById('editProfileModal');
-const closeModal = document.querySelector('.close');
-const avatarUpload = document.getElementById('avatarUpload');
-const previewAvatar = document.getElementById('previewAvatar');
-const editFullname = document.getElementById('editFullname');
-const editBio = document.getElementById('editBio');
-const saveProfileBtn = document.getElementById('saveProfileBtn');
-const quickDialogsDiv = document.getElementById('quickDialogs');
-const quickCommunitiesDiv = document.getElementById('quickCommunities');
-const trendingPostsDiv = document.getElementById('trendingPosts');
-const selectedCommunityView = document.getElementById('selectedCommunityView');
-const communityPostsList = document.getElementById('communityPostsList');
-const communityPostContent = document.getElementById('communityPostContent');
-const publishCommunityPostBtn = document.getElementById('publishCommunityPostBtn');
-const backToCommunitiesBtn = document.getElementById('backToCommunitiesBtn');
-const themeToggle = document.getElementById('themeToggle');
-const communitySearchInput = document.getElementById('communitySearch');
-const attachMediaBtn = document.getElementById('attachMediaBtn');
-const postMediaInput = document.getElementById('postMedia');
-const mediaPreview = document.getElementById('mediaPreview');
-const attachCommunityMediaBtn = document.getElementById('attachCommunityMediaBtn');
-const communityMediaInput = document.getElementById('communityMedia');
-const communityMediaPreview = document.getElementById('communityMediaPreview');
-const startCallBtn = document.getElementById('startCallBtn');
-const callModal = document.getElementById('callModal');
-const hangupCallBtn = document.getElementById('hangupCallBtn');
-const localVideo = document.getElementById('localVideo');
-const remoteVideo = document.getElementById('remoteVideo');
-const callWithName = document.getElementById('callWithName');
+const TUNNEL_CMD = `# Вариант A: Cloudflare Tunnel (без аккаунта, выдаёт временный https URL)
+curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared
+cloudflared tunnel --url http://localhost:8765
 
-// --- Вспомогательные функции ---
-function escapeHtml(str) {
-    if (!str) return '';
-    return str.replace(/[&<>]/g, m => m === '&' ? '&amp;' : (m === '<' ? '&lt;' : '&gt;'));
+# Вариант B: ngrok (нужен бесплатный аккаунт и NGROK_AUTHTOKEN)
+pip -q install pyngrok
+python3 -c "from pyngrok import ngrok; print(ngrok.connect(8765, authtoken='ВАШ_ТОКЕН'))"`;
+
+function toast(text, type = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = text;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), 5500);
 }
 
-function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+const fmt = (n, d = 4) => Number(n || 0).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uptime = s => { s |= 0; const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}ч ${m}м` : `${m}м`; };
+
+/* ---------- вкладки ---------- */
+$$('.tab').forEach(btn => btn.addEventListener('click', () => {
+  $$('.tab').forEach(b => b.classList.toggle('active', b === btn));
+  $$('.view').forEach(v => v.classList.toggle('hidden', v.id !== 'tab-' + btn.dataset.tab));
+}));
+function gotoTab(name) { document.querySelector(`.tab[data-tab="${name}"]`)?.click(); }
+$('#walletChip').addEventListener('click', () => gotoTab('wallet'));
+$('#demoBannerX').addEventListener('click', () => $('#demoBanner').style.display = 'none');
+
+/* ---------- график ---------- */
+function drawChart() {
+  const cv = $('#chart'); if (!cv || !state) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, pad = 34;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = '#24314d'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad + (H - pad * 2) * i / 4;
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(W - pad, y); ctx.stroke();
+  }
+  const hist = state.history || [];
+  if (hist.length < 2) {
+    ctx.fillStyle = '#93a4c3'; ctx.font = '15px system-ui';
+    ctx.fillText('Запустите майнинг на любом сервере — график появится здесь.', pad + 8, H / 2);
+    return;
+  }
+  const maxH = Math.max(...hist.map(h => h.hashrate), 1) * 1.15;
+  const maxB = Math.max(...hist.map(h => h.balance), 0.01) * 1.15;
+  const plot = (key, max, color, fill) => {
+    ctx.beginPath();
+    hist.forEach((h, i) => {
+      const x = pad + (W - pad * 2) * i / (hist.length - 1);
+      const y = H - pad - (h[key] / max) * (H - pad * 2);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
     });
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
+    if (fill) {
+      ctx.lineTo(pad + (W - pad * 2), H - pad); ctx.lineTo(pad, H - pad); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill();
+    }
+  };
+  plot('hashrate', maxH, '#59b7ff', 'rgba(89,183,255,.10)');
+  plot('balance', maxB, '#2fd68f');
+  ctx.fillStyle = '#93a4c3'; ctx.font = '12px system-ui';
+  ctx.fillText(Math.round(maxH) + ' MH/s', 2, pad);
+  ctx.fillText('0', 2, H - pad + 14);
 }
 
-// --- Тёмная тема ---
-const loadTheme = () => {
-    const saved = localStorage.getItem('theme');
-    if (saved === 'dark') {
-        document.body.classList.add('dark');
-        themeToggle.innerHTML = '<i class="fas fa-sun"></i>';
+/* ---------- рендер серверов ---------- */
+function serverCard(s) {
+  const st = s.mining ? ['mining', s.kind === 'demo' ? 'ДЕМО · mining' : 'MINING']
+    : s.status === 'error' ? ['error', 'ошибка связи']
+    : s.connected ? ['idle', 'подключён']
+    : ['idle', s.kind === 'demo' ? 'демо · не подключён' : 'не подключён'];
+  const tempPct = Math.min(100, s.temp);
+  const hashPct = s.nominalHashrate ? Math.min(100, 100 * s.hashrate / s.nominalHashrate) : 0;
+  return `<article class="card server-card">
+    <div class="server-top">
+      <div><div class="server-name">${esc(s.name)}</div><div class="server-provider">${esc(s.provider)} · ${s.kind === 'demo' ? '<span class="tag tag-demo">DEMO</span>' : '<span class="tag tag-real">АГЕНТ</span>'}</div></div>
+      <span class="pill pill-${st[0]}">${st[1]}</span>
+    </div>
+    <div class="kv"><span>GPU</span><b>${esc(s.gpu)}</b></div>
+    ${s.kind === 'agent' ? `<div class="kv"><span>Agent URL</span><b>${esc(s.agentUrl)}${s.hasToken ? ' · 🔒 токен' : ''}</b></div>` : ''}
+    <div class="kv"><span>Хешрейт</span><b>${fmt(s.hashrate, 0)} / ${fmt(s.nominalHashrate, 0)} MH/s</b></div>
+    <div class="meter"><div style="width:${hashPct}%"></div></div>
+    <div class="kv"><span>Температура</span><b>${s.temp} °C</b></div>
+    <div class="meter ${s.temp > 78 ? 'hot' : ''}"><div style="width:${tempPct}%"></div></div>
+    <div class="kv"><span>Мощность / вентилятор</span><b>${s.power} W · ${s.fan}%</b></div>
+    <div class="kv"><span>Шаров принято / отклонено</span><b>${s.sharesAccepted} / ${s.sharesRejected}</b></div>
+    <div class="kv"><span>Начислено с сервера</span><b>${fmt(s.earnedGram)} GRAM${s.balanceConfirmed ? ' (подтверждено пулом)' : ''}</b></div>
+    ${s.mining ? `<div class="kv"><span>Время работы</span><b>${uptime(s.uptimeSec)}</b></div>` : ''}
+    ${s.error ? `<div class="err">⚠ ${esc(s.error)}</div>` : ''}
+    <div class="server-actions">
+      ${!s.connected
+        ? `<button class="btn" data-act="connect" data-id="${s.id}" type="button">🔌 Подключить</button>`
+        : `<button class="btn" data-act="disconnect" data-id="${s.id}" type="button">Отключить</button>`}
+      ${s.kind === 'agent' ? `<button class="btn" data-act="ping" data-id="${s.id}" type="button">📡 Проверить агента</button>` : ''}
+      ${s.mining
+        ? `<button class="btn btn-danger" data-act="stop" data-id="${s.id}" type="button">■ Стоп майнинг</button>`
+        : `<button class="btn btn-primary" data-act="start" data-id="${s.id}" type="button">▶ Старт майнинг</button>`}
+      <button class="btn btn-danger" data-act="delete" data-id="${s.id}" type="button">🗑</button>
+    </div>
+  </article>`;
+}
+
+async function serverAction(act, id) {
+  try {
+    if (act === 'delete') {
+      if (!confirm('Удалить сервер из панели? (на самом GPU ничего не произойдёт)')) return;
+      state = (await api(`/api/servers/${id}`, { method: 'DELETE' })).state;
     } else {
-        document.body.classList.remove('dark');
-        themeToggle.innerHTML = '<i class="fas fa-moon"></i>';
+      state = (await api(`/api/servers/${id}/${act}`, { method: 'POST' })).state;
+      toast(act === 'start' ? 'Майнинг запущен' : act === 'connect' || act === 'ping' ? 'Сервер подключён' : 'Выполнено', 'ok');
     }
-};
-if (themeToggle) {
-    themeToggle.addEventListener('click', () => {
-        if (document.body.classList.contains('dark')) {
-            document.body.classList.remove('dark');
-            localStorage.setItem('theme', 'light');
-            themeToggle.innerHTML = '<i class="fas fa-moon"></i>';
-        } else {
-            document.body.classList.add('dark');
-            localStorage.setItem('theme', 'dark');
-            themeToggle.innerHTML = '<i class="fas fa-sun"></i>';
-        }
-    });
-    loadTheme();
+    render();
+  } catch (e) { toast(e.message, 'bad'); await refresh(); }
 }
-
-// --- Показ/скрытие пароля для сообщества ---
-if (communityPrivate && communityPassword) {
-    communityPrivate.addEventListener('change', () => {
-        communityPassword.style.display = communityPrivate.checked ? 'block' : 'none';
-    });
-}
-
-// --- Вкладки ---
-document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab;
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        document.getElementById('feedView').style.display = tab === 'feed' ? 'block' : 'none';
-        document.getElementById('communitiesView').style.display = tab === 'communities' ? 'block' : 'none';
-        document.getElementById('messagesView').style.display = tab === 'messages' ? 'block' : 'none';
-        if (tab === 'communities') { loadCommunities(); selectedCommunityView.style.display = 'none'; }
-        if (tab === 'messages') loadDialogs();
-    });
+$('#serversGrid').addEventListener('click', e => {
+  const btn = e.target.closest('[data-act]');
+  if (btn) serverAction(btn.dataset.act, btn.dataset.id);
 });
 
-// --- Регистрация / Логин ---
-document.getElementById('loginTab')?.addEventListener('click', () => {
-    loginForm.style.display = 'block';
-    registerForm.style.display = 'none';
-});
-document.getElementById('registerTab')?.addEventListener('click', () => {
-    loginForm.style.display = 'none';
-    registerForm.style.display = 'block';
-});
-
-registerForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const fullname = document.getElementById('regFullname').value;
-    const username = document.getElementById('regUsername').value;
-    const email = document.getElementById('regEmail').value;
-    const password = document.getElementById('regPassword').value;
-    try {
-        const res = await fetch('/api/register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fullname, username, email, password })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        alert('Регистрация успешна! Войдите.');
-        document.getElementById('loginTab').click();
-        registerForm.reset();
-    } catch (err) { regError.innerText = err.message; }
+$('#addServerForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    const body = {
+      name: $('#srvName').value.trim(), provider: $('#srvProvider').value,
+      gpu: $('#srvGpu').value.trim(), hashrate: Number($('#srvHashrate').value || 100),
+      agentUrl: $('#srvUrl').value.trim(), token: $('#srvToken').value.trim(),
+    };
+    if (/seed|mnemonic|пароль|password/i.test(body.agentUrl + body.token + body.name))
+      return toast('В панель нельзя вводить пароли и seed-фразы — только URL агента и его токен.', 'bad');
+    state = (await api('/api/servers', { method: 'POST', body: JSON.stringify(body) })).state;
+    e.target.reset(); $('#srvHashrate').value = 100;
+    toast('Сервер добавлен', 'ok'); render();
+  } catch (err) { toast(err.message, 'bad'); }
 });
 
-loginForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const login = document.getElementById('loginUsername').value;
-    const password = document.getElementById('loginPassword').value;
-    try {
-        const res = await fetch('/api/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ login, password })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        currentUser = data;
-        await loadApp();
-    } catch (err) { loginError.innerText = err.message; }
+/* ---------- бесплатные GPU ---------- */
+function renderFree() {
+  $('#freeGrid').innerHTML = FREE_GPUS.map(g => `<article class="card server-card free-card">
+    <div class="server-top"><div><div class="server-name">${esc(g.name)}</div><div class="server-provider">${esc(g.badge)}</div></div>
+    <a class="btn" href="${g.url}" target="_blank" rel="noopener">Открыть ↗</a></div>
+    <p class="limits">${esc(g.limits)}</p>
+    <ol class="steps">${g.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+  </article>`).join('');
+  $('#tunnelCmd').textContent = TUNNEL_CMD;
+}
+
+/* ---------- команды майнера ---------- */
+async function loadCommands() {
+  const params = new URLSearchParams({
+    pool: $('#poolSelect').value,
+    wallet: $('#cmdWallet').value.trim()
+      || document.querySelector('#walletInput').value.trim()
+      || (state ? state.walletAddress : ''),
+    host: $('#poolHost').value.trim(),
+    template: $('#cmdTemplate').value.trim(),
+  });
+  try {
+    const data = await api('/api/miner-command?' + params);
+    lastCommands = data.commands;
+    $('#cmdLinux').textContent = data.commands.linux;
+    $('#cmdColab').textContent = data.commands.colab;
+    $('#cmdWin').textContent = data.commands.windows;
+    const q = 'pool=' + encodeURIComponent(params.get('pool')) + '&wallet=' + encodeURIComponent(params.get('wallet')) + '&host=' + encodeURIComponent(params.get('host'));
+    $('#dlSh').href = '/api/miner-command?format=sh&' + q;
+    $('#dlBat').href = '/api/miner-command?format=bat&' + q;
+    updateAgentCmd();
+  } catch (e) { toast(e.message, 'bad'); }
+}
+function updateAgentCmd() {
+  const w = $('#cmdWallet').value.trim() || (state && state.walletAddress) || '<ВАШ_TON_АДРЕС>';
+  const cmd = lastCommands ? lastCommands.linux.split('\n').pop() : '';
+  $('#agentCmd').textContent =
+`# На GPU-сервере (Colab/Kaggle/VPS/домашний ПК), Python 3:
+# 1) сохраните этот репозиторий (git clone) или скопируйте файл agent/miner-agent.py
+# 2) скачайте майнер пула и проверьте команду вручную:
+${cmd ? '#   ' + cmd : ''}
+# 3) запустите агента (токен придумайте сами и укажите тот же в панели):
+python3 agent/miner-agent.py --port 8765 --token "ПРИДУМАЙТЕ_СЕКРЕТ" --wallet "${w}" --nominal-mhs 120 \\
+  --miner-cmd "./gram-mining-pool --address {wallet} --gpu-auto --miner cuda"`;
+}
+function renderPools() {
+  if (!state) return;
+  const sel = $('#poolSelect');
+  if (!sel.options.length) {
+    sel.innerHTML = state.pools.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  }
+  const cur = state.pools.find(p => p.id === sel.value);
+  if (cur) $('#poolNote').textContent = cur.note;
+  $('#templateWrap').classList.toggle('hidden', sel.value !== 'custom');
+}
+['poolSelect', 'poolHost', 'cmdWallet', 'cmdTemplate'].forEach(id =>
+  document.getElementById(id)?.addEventListener('input', () => { renderPools(); loadCommands(); }));
+
+$('#poolStatusBtn').addEventListener('click', async () => {
+  $('#poolStatus').textContent = 'проверка…';
+  try {
+    const s = await api('/api/pool-status');
+    $('#poolStatus').textContent = s.reachable
+      ? `✅ pool.gramcoin.org доступен (HTTP ${s.status})`
+      : `⚠ недоступен (${esc(s.error || 'ошибка сети')}) — проверьте интернет/блокировки, панель это не чинит`;
+  } catch (e) { $('#poolStatus').textContent = '⚠ ' + e.message; }
 });
 
-logoutBtn.addEventListener('click', async () => {
-    await fetch('/api/logout', { method: 'POST' });
-    authPanel.style.display = 'flex';
-    mainApp.style.display = 'none';
-    if (socket) socket.disconnect();
-    currentUser = null;
+/* ---------- копирование ---------- */
+document.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-copy]');
+  if (!btn) return;
+  const text = document.querySelector(btn.dataset.copy)?.textContent || '';
+  try { await navigator.clipboard.writeText(text); toast('Скопировано в буфер обмена', 'ok'); }
+  catch (_) { toast('Не удалось скопировать — выделите текст вручную', 'bad'); }
 });
 
-// --- Загрузка приложения ---
-async function loadApp() {
-    const meRes = await fetch('/api/me');
-    if (!meRes.ok) throw new Error('Сессия истекла');
-    currentUser = await meRes.json();
-    authPanel.style.display = 'none';
-    mainApp.style.display = 'block';
-    userFullname.innerText = currentUser.fullname;
-    userAvatarSmall.src = currentUser.avatar || '/default-avatar.png';
-    await loadProfile(currentUser.id);
-    await loadFeed();
-    await loadSearchResults('');
-    await loadQuickDialogs();
-    await loadQuickCommunities();
-    await loadTrending();
-    document.querySelector('.tab-btn[data-tab="feed"]').click();
-    
-    // Инициализация Socket.IO
-    socket = io();
-    socket.emit('register', currentUser.id);
-    
-    socket.on('incoming_call', async ({ from, offer }) => {
-        if (confirm(`Входящий звонок от пользователя. Принять?`)) {
-            await startCall(from, true, offer);
-        } else {
-            socket.emit('hangup', { to: from });
-        }
-    });
-    
-    socket.on('call_answered', async ({ from, answer }) => {
-        if (peerConnection) {
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
-        }
-    });
-    
-    socket.on('ice_candidate', async ({ from, candidate }) => {
-        if (peerConnection) {
-            await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-        }
-    });
-    
-    socket.on('hangup', ({ from }) => {
-        endCall();
-        alert('Собеседник завершил звонок');
-    });
-}
-
-// --- Профиль и редактор ---
-async function loadProfile(userId) {
-    const res = await fetch(`/api/profile/${userId}`);
-    const profile = await res.json();
-    profileNameSpan.innerText = profile.fullname;
-    profileUsernameSpan.innerText = profile.username;
-    profileAvatar.src = profile.avatar || '/default-avatar.png';
-    postsCountSpan.innerText = profile.posts_count;
-    followersCountSpan.innerText = profile.followers;
-    followingCountSpan.innerText = profile.following;
-}
-
-editProfileBtn.addEventListener('click', () => {
-    editFullname.value = currentUser.fullname;
-    editBio.value = currentUser.bio || '';
-    previewAvatar.src = currentUser.avatar || '/default-avatar.png';
-    editProfileModal.style.display = 'flex';
-});
-closeModal.addEventListener('click', () => editProfileModal.style.display = 'none');
-window.addEventListener('click', (e) => { if (e.target === editProfileModal) editProfileModal.style.display = 'none'; });
-
-avatarUpload.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (file) {
-        const reader = new FileReader();
-        reader.onload = (ev) => { previewAvatar.src = ev.target.result; };
-        reader.readAsDataURL(file);
-    }
-});
-saveProfileBtn.addEventListener('click', async () => {
-    let avatar = currentUser.avatar;
-    if (avatarUpload.files.length) avatar = previewAvatar.src;
-    const fullname = editFullname.value;
-    const bio = editBio.value;
-    const res = await fetch('/api/profile/edit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fullname, avatar, bio })
-    });
-    if (res.ok) {
-        alert('Профиль обновлён');
-        currentUser.fullname = fullname;
-        currentUser.avatar = avatar;
-        currentUser.bio = bio;
-        userFullname.innerText = fullname;
-        userAvatarSmall.src = avatar;
-        await loadProfile(currentUser.id);
-        editProfileModal.style.display = 'none';
-    } else alert('Ошибка');
+/* ---------- кошелёк и вывод ---------- */
+$('#saveWalletBtn').addEventListener('click', async () => {
+  const msg = $('#walletMsg');
+  try {
+    const data = await api('/api/wallet', { method: 'POST', body: JSON.stringify({ address: $('#walletInput').value.trim() }) });
+    state = data.state;
+    msg.className = 'msg ok'; msg.textContent = '✅ Кошелёк сохранён. Теперь его можно использовать для майнинга и вывода.';
+    toast('Кошелёк сохранён', 'ok'); render(); loadCommands();
+  } catch (e) { msg.className = 'msg bad'; msg.textContent = '⛔ ' + e.message; }
 });
 
-// --- Медиа для постов ---
-if (attachMediaBtn && postMediaInput) {
-    attachMediaBtn.addEventListener('click', () => postMediaInput.click());
-    postMediaInput.addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            const base64 = await fileToBase64(file);
-            currentPostMedia = base64;
-            if (file.type.startsWith('image/')) {
-                mediaPreview.innerHTML = `<img src="${base64}" style="max-width:100%; max-height:200px; border-radius:12px;">`;
-            } else if (file.type.startsWith('video/')) {
-                mediaPreview.innerHTML = `<video src="${base64}" controls style="max-width:100%; max-height:200px; border-radius:12px;"></video>`;
-            }
-        }
-    });
-}
-
-// --- Лента постов ---
-async function loadFeed() {
-    const res = await fetch('/api/posts');
-    const posts = await res.json();
-    postsList.innerHTML = '';
-    for (const post of posts) {
-        const postDiv = document.createElement('div');
-        postDiv.className = 'card post-card';
-        const date = new Date(post.created_at).toLocaleString();
-        const likeClass = post.liked_by_me ? 'liked' : '';
-        const likeIcon = post.liked_by_me ? 'fas fa-heart' : 'far fa-heart';
-        const isAuthor = post.user_id === currentUser.id;
-        let mediaHtml = '';
-        if (post.media) {
-            if (post.media.startsWith('data:image')) {
-                mediaHtml = `<div class="post-media"><img src="${post.media}" style="max-width:100%; border-radius:12px; margin-top:8px;"></div>`;
-            } else if (post.media.startsWith('data:video')) {
-                mediaHtml = `<div class="post-media"><video src="${post.media}" controls style="max-width:100%; border-radius:12px; margin-top:8px;"></video></div>`;
-            }
-        }
-        postDiv.innerHTML = `
-            <div class="post-header">
-                <img class="post-avatar" src="${post.avatar || '/default-avatar.png'}">
-                <div>
-                    <div class="post-author">${escapeHtml(post.fullname)} (@${escapeHtml(post.username)})</div>
-                    <div class="post-time">${date}</div>
-                </div>
-                ${isAuthor ? `<div style="margin-left:auto;">
-                    <button class="edit-post-btn" data-id="${post.id}" data-content="${escapeHtml(post.content)}" data-media="${post.media || ''}"><i class="fas fa-edit"></i></button>
-                    <button class="delete-post-btn" data-id="${post.id}"><i class="fas fa-trash"></i></button>
-                </div>` : ''}
-            </div>
-            <div class="post-content" id="post-content-${post.id}">${escapeHtml(post.content)}</div>
-            ${mediaHtml}
-            <div class="post-actions">
-                <button class="action-btn like-btn" data-id="${post.id}">
-                    <i class="${likeIcon}"></i> <span class="like-count">${post.likes_count}</span>
-                </button>
-                <button class="action-btn comment-toggle" data-id="${post.id}">
-                    <i class="far fa-comment"></i> <span>${post.comments_count}</span>
-                </button>
-            </div>
-            <div class="comments-section" id="comments-${post.id}">
-                ${post.comments.map(c => `
-                    <div class="comment-item">
-                        <img class="comment-avatar" src="${c.avatar || '/default-avatar.png'}">
-                        <div class="comment-text"><b>${escapeHtml(c.username)}</b> ${escapeHtml(c.content)}</div>
-                    </div>
-                `).join('')}
-                <form class="comment-form" data-id="${post.id}">
-                    <input type="text" placeholder="Написать комментарий..." class="comment-input" required>
-                    <button type="submit" class="comment-submit"><i class="fas fa-paper-plane"></i></button>
-                </form>
-            </div>
-        `;
-        postsList.appendChild(postDiv);
-    }
-    attachPostEvents();
-}
-
-function attachPostEvents() {
-    document.querySelectorAll('.like-btn').forEach(btn => {
-        btn.removeEventListener('click', likeHandler);
-        btn.addEventListener('click', likeHandler);
-    });
-    document.querySelectorAll('.comment-form').forEach(form => {
-        form.removeEventListener('submit', commentHandler);
-        form.addEventListener('submit', commentHandler);
-    });
-    document.querySelectorAll('.edit-post-btn').forEach(btn => {
-        btn.removeEventListener('click', editPostHandler);
-        btn.addEventListener('click', editPostHandler);
-    });
-    document.querySelectorAll('.delete-post-btn').forEach(btn => {
-        btn.removeEventListener('click', deletePostHandler);
-        btn.addEventListener('click', deletePostHandler);
-    });
-}
-
-async function likeHandler(e) {
-    const btn = e.currentTarget;
-    const icon = btn.querySelector('i');
-    icon.classList.add('like-animation');
-    setTimeout(() => icon.classList.remove('like-animation'), 300);
-    const postId = btn.dataset.id;
-    const res = await fetch(`/api/posts/${postId}/like`, { method: 'POST' });
-    if (res.ok) await loadFeed();
-}
-
-async function commentHandler(e) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const postId = form.dataset.id;
-    const input = form.querySelector('.comment-input');
-    const content = input.value.trim();
-    if (!content) return;
-    const res = await fetch(`/api/posts/${postId}/comment`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content })
-    });
-    if (res.ok) await loadFeed();
-}
-
-async function editPostHandler(e) {
-    const btn = e.currentTarget;
-    const postId = btn.dataset.id;
-    const oldContent = btn.dataset.content;
-    const newContent = prompt('Редактировать пост:', oldContent);
-    if (newContent && newContent.trim() !== oldContent) {
-        const res = await fetch(`/api/posts/${postId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content: newContent.trim(), media: null })
-        });
-        if (res.ok) await loadFeed();
-        else alert('Ошибка редактирования');
-    }
-}
-
-async function deletePostHandler(e) {
-    const btn = e.currentTarget;
-    const postId = btn.dataset.id;
-    if (confirm('Удалить пост?')) {
-        await fetch(`/api/posts/${postId}`, { method: 'DELETE' });
-        await loadFeed();
-        await loadProfile(currentUser.id);
-    }
-}
-
-publishPostBtn.addEventListener('click', async () => {
-    const content = postContent.value.trim();
-    if (!content && !currentPostMedia) return alert('Напишите текст или прикрепите медиа');
-    const res = await fetch('/api/posts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: content || '', media: currentPostMedia || null })
-    });
-    if (res.ok) {
-        postContent.value = '';
-        currentPostMedia = null;
-        if (mediaPreview) mediaPreview.innerHTML = '';
-        if (postMediaInput) postMediaInput.value = '';
-        await loadFeed();
-        await loadProfile(currentUser.id);
-    } else alert('Ошибка');
+$('#withdrawBtn').addEventListener('click', async () => {
+  const msg = $('#withdrawMsg');
+  try {
+    const body = {
+      amount: Number($('#withdrawAmount').value),
+      source: $('#withdrawSource').value,
+      address: $('#withdrawAddress').value.trim() || $('#walletInput').value.trim(),
+    };
+    const data = await api('/api/withdraw', { method: 'POST', body: JSON.stringify(body) });
+    state = data.state;
+    msg.className = 'msg ok';
+    msg.textContent = body.source === 'demo'
+      ? `🧪 Создана демо-заявка ${data.payout.id} — это тест формы, настоящие GRAM не отправляются. Майните на реальном агенте, чтобы выводить реальные монеты.`
+      : `✅ Заявка ${data.payout.id} создана и ждёт отправки оператором с пулового кошелька. Статус — в истории ниже и в CSV.`;
+    render();
+  } catch (e) { msg.className = 'msg bad'; msg.textContent = '⛔ ' + e.message; }
 });
 
-// --- Поиск друзей ---
-let searchTimeout;
-searchUserInput.addEventListener('input', (e) => {
-    clearTimeout(searchTimeout);
-    searchTimeout = setTimeout(() => loadSearchResults(e.target.value), 300);
+/* ---------- общие действия ---------- */
+$('#startAllBtn').addEventListener('click', async () => {
+  try { state = (await api('/api/mining/start-all', { method: 'POST' })).state; toast('Майнинг запущен на всех серверах', 'ok'); render(); }
+  catch (e) { toast(e.message, 'bad'); }
+});
+$('#stopAllBtn').addEventListener('click', async () => {
+  try { state = (await api('/api/mining/stop-all', { method: 'POST' })).state; render(); }
+  catch (e) { toast(e.message, 'bad'); }
+});
+let priceTimer = null;
+$('#priceInput').addEventListener('input', e => {
+  clearTimeout(priceTimer);
+  priceTimer = setTimeout(async () => {
+    try { state = (await api('/api/settings', { method: 'POST', body: JSON.stringify({ priceUsd: Number(e.target.value || 0) }) })).state; render(false); }
+    catch (_) {}
+  }, 600);
 });
 
-async function loadSearchResults(query) {
-    if (!query.trim()) { searchResultsDiv.innerHTML = ''; return; }
-    const res = await fetch(`/api/users/search?q=${encodeURIComponent(query)}`);
-    const users = await res.json();
-    searchResultsDiv.innerHTML = users.map(u => `
-        <div class="search-item">
-            <span><img src="${u.avatar || '/default-avatar.png'}" style="width:32px;border-radius:50%;"> ${escapeHtml(u.fullname)} (@${escapeHtml(u.username)})</span>
-            <button class="follow-btn" data-id="${u.id}" data-following="${u.is_following}">${u.is_following ? 'Отписаться' : 'Подписаться'}</button>
-        </div>
-    `).join('');
-    document.querySelectorAll('.follow-btn').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const userId = btn.dataset.id;
-            const res = await fetch(`/api/users/${userId}/follow`, { method: 'POST' });
-            if (res.ok) {
-                await loadSearchResults(searchUserInput.value);
-                if (userId == currentUser.id) await loadProfile(currentUser.id);
-            }
-        });
-    });
+/* ---------- рендер ---------- */
+function render(updateInputs = true) {
+  if (!state) return;
+  const b = state.balances;
+  const mining = state.servers.filter(s => s.mining);
+  $('#serversBadge').textContent = mining.length + '/' + state.servers.length;
+  $('#demoAccelLabel').textContent = state.demoAcceleration;
+  $('#minWithdrawLabel').textContent = state.minWithdraw;
+  $('#statBalance').textContent = fmt(b.realAvailable + b.demoAvailable);
+  $('#statBalanceSub').textContent = `реальный: ${fmt(b.realAvailable)} · демо: ${fmt(b.demoAvailable)}`;
+  $('#statHashrate').innerHTML = `${fmt(state.totalHashrate, 0)} <small>MH/s</small>`;
+  $('#statHashrateSub').textContent = `серверов в майнинге: ${mining.length} · подключено: ${state.servers.filter(s => s.connected).length}`;
+  const realH = state.servers.filter(s => s.mining && s.kind === 'agent').reduce((a, s) => a + s.hashrate, 0);
+  const demoH = state.totalHashrate - realH;
+  const perHour = realH * 0.000008 * 3600 + demoH * 0.000008 * state.demoAcceleration * 3600;
+  $('#statPerHour').textContent = fmt(perHour, 2) + ' GRAM/ч';
+  $('#statUsd').textContent = `≈ $${fmt(perHour * state.priceUsd, 2)}${demoH ? ' (с учётом демо-ускорения)' : ''} · только оценка`;
+  $('#statShares').textContent =
+    `${state.servers.reduce((a, s) => a + s.sharesAccepted, 0)} / ${state.servers.reduce((a, s) => a + s.sharesRejected, 0)}`;
+  $('#statEarned').textContent = `заработано всего: ${fmt(b.totalEarned)} GRAM (реально ${fmt(b.earnedReal)}, демо ${fmt(b.earnedDemo)})`;
+
+  const chip = $('#walletChip');
+  chip.textContent = state.walletAddress ? `👛 ${state.walletAddress.slice(0, 6)}…${state.walletAddress.slice(-4)}` : '👛 кошелёк не задан';
+  chip.classList.toggle('chip-ok', !!state.walletAddress);
+
+  const hasRealMining = state.servers.some(s => s.kind === 'agent' && s.connected);
+  const net = $('#netChip');
+  net.textContent = hasRealMining ? '● реальный агент подключён' : '● демо-режим';
+  net.classList.toggle('chip-ok', hasRealMining);
+  net.classList.toggle('chip-warn', !hasRealMining);
+
+  $('#serversGrid').innerHTML = state.servers.map(serverCard).join('')
+    || '<div class="card">Серверов нет. Добавьте свой GPU выше или начните с демо-узлов.</div>';
+
+  $('#events').innerHTML = (state.events || []).map(ev =>
+    `<div class="event ${esc(ev.type)}"><span class="dot"></span><time>${new Date(ev.ts).toLocaleTimeString('ru-RU')}</time><span>${esc(ev.text)}</span></div>`).join('')
+    || '<div class="muted">Пока пусто.</div>';
+
+  if (updateInputs) {
+    if (document.activeElement !== $('#walletInput')) $('#walletInput').value = state.walletAddress || '';
+    if (document.activeElement !== $('#withdrawAddress')) $('#withdrawAddress').placeholder =
+      state.walletAddress ? `По умолчанию: ${state.walletAddress.slice(0, 8)}…` : 'По умолчанию — сохранённый кошелёк';
+    if (document.activeElement !== $('#priceInput')) $('#priceInput').value = state.priceUsd;
+    if (document.activeElement !== $('#cmdWallet') && state.walletAddress) $('#cmdWallet').value = state.walletAddress;
+  }
+
+  $('#balReal').textContent = fmt(b.realAvailable) + ' GRAM';
+  $('#balDemo').textContent = fmt(b.demoAvailable) + ' GRAM';
+  $('#balPending').textContent = fmt(b.realWithdrawn + b.demoWithdrawn) + ' GRAM';
+
+  $('#payouts').innerHTML = state.payouts.length ? `<table><thead><tr><th>ID</th><th>Дата</th><th>Сумма</th><th>Адрес</th><th>Тип</th><th>Статус</th></tr></thead><tbody>${
+    state.payouts.map(p => `<tr><td>${esc(p.id)}</td><td>${new Date(p.ts).toLocaleString('ru-RU')}</td><td><b>${fmt(p.amount)} GRAM</b></td><td>${esc(p.address)}</td><td><span class="tag ${p.source === 'demo' ? 'tag-demo' : 'tag-real'}">${p.source === 'demo' ? 'DEMO' : 'REAL'}</span></td><td>${esc(p.status)}</td></tr>`).join('')
+  }</tbody></table>` : '<div class="muted">Заявок пока нет. Добытые GRAM появятся здесь после вывода.</div>';
+
+  renderPools();
+  drawChart();
 }
 
-// --- Сообщества (функции будут во второй части) ---
-// Заглушки для сообществ, чтобы не сломать порядок
-async function loadCommunities() {
-    // полная реализация во второй части
-}
-async function viewCommunity(commId) {}
-// Продолжение во второй части
-// ========== СООБЩЕСТВА (полная реализация) ==========
-
-async function loadCommunities() {
-    const res = await fetch('/api/communities');
-    allCommunities = await res.json();
-    renderCommunitiesList(allCommunities);
+async function refresh() {
+  try { state = await api('/api/state'); render(); }
+  catch (e) { console.warn(e); }
 }
 
-function renderCommunitiesList(communities) {
-    if (!communitiesContainer) return;
-    communitiesContainer.innerHTML = communities.map(c => `
-        <div class="card community-card">
-            <img src="${c.avatar}" class="community-avatar" style="width:60px;height:60px;border-radius:50%;object-fit:cover;">
-            <h3>${escapeHtml(c.name)}</h3>
-            <p>${escapeHtml(c.description)}</p>
-            <p>👥 ${c.members_count} участников</p>
-            ${c.is_private ? '<p><i class="fas fa-lock"></i> Закрытое</p>' : ''}
-            ${c.is_member ? 
-                `<button class="leave-comm-btn" data-id="${c.id}">Покинуть</button>` :
-                `<button class="join-comm-btn" data-id="${c.id}">Вступить</button>`
-            }
-            <button class="view-comm-btn" data-id="${c.id}">Просмотр</button>
-        </div>
-    `).join('');
-    
-    document.querySelectorAll('.join-comm-btn').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const id = btn.dataset.id;
-            const res = await fetch(`/api/communities/${id}/join`, { method: 'POST' });
-            if (res.status === 400) {
-                const err = await res.json();
-                if (err.error && err.error.includes('пароль')) {
-                    const pwd = prompt('Сообщество закрытое. Введите пароль:');
-                    if (pwd) {
-                        const pwdRes = await fetch(`/api/communities/${id}/join-with-password`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ password: pwd })
-                        });
-                        if (pwdRes.ok) alert('Вы вступили!'); else alert('Неверный пароль');
-                        await loadCommunities();
-                    }
-                } else alert(err.error);
-            } else if (res.ok) {
-                await loadCommunities();
-            }
-        });
-    });
-    
-    document.querySelectorAll('.leave-comm-btn').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            await fetch(`/api/communities/${btn.dataset.id}/join`, { method: 'DELETE' });
-            await loadCommunities();
-        });
-    });
-    
-    document.querySelectorAll('.view-comm-btn').forEach(btn => {
-        btn.addEventListener('click', () => viewCommunity(btn.dataset.id));
-    });
-}
-
-if (communitySearchInput) {
-    communitySearchInput.addEventListener('input', (e) => {
-        const q = e.target.value.toLowerCase();
-        const filtered = allCommunities.filter(c => c.name.toLowerCase().includes(q) || (c.description && c.description.toLowerCase().includes(q)));
-        renderCommunitiesList(filtered);
-    });
-}
-
-createCommunityBtn.addEventListener('click', async () => {
-    const name = communityName.value.trim();
-    const description = communityDesc.value.trim();
-    const isPrivate = communityPrivate.checked;
-    let password = null;
-    if (isPrivate) password = communityPassword.value;
-    if (!name) return alert('Введите название');
-    if (isPrivate && !password) return alert('Укажите пароль для закрытого сообщества');
-    const res = await fetch('/api/communities', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, is_private: isPrivate, password })
-    });
-    if (res.ok) {
-        communityName.value = '';
-        communityDesc.value = '';
-        communityPrivate.checked = false;
-        communityPassword.style.display = 'none';
-        communityPassword.value = '';
-        await loadCommunities();
-    } else alert('Ошибка создания');
-});
-
-async function viewCommunity(commId) {
-    currentCommunityId = commId;
-    const res = await fetch(`/api/communities/${commId}`);
-    const data = await res.json();
-    const { community, posts, needPassword } = data;
-    
-    if (needPassword && !community.is_member) {
-        const pwd = prompt(`Сообщество "${community.name}" закрытое. Введите пароль:`);
-        if (pwd) {
-            const joinRes = await fetch(`/api/communities/${commId}/join-with-password`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ password: pwd })
-            });
-            if (joinRes.ok) {
-                alert('Вы вступили!');
-                await viewCommunity(commId);
-            } else alert('Неверный пароль');
-        }
-        return;
-    }
-    
-    document.getElementById('communitiesContainer').style.display = 'none';
-    selectedCommunityView.style.display = 'block';
-    let avatarHtml = `<img src="${community.avatar}" class="community-avatar" style="width:80px;height:80px;border-radius:50%;object-fit:cover;">`;
-    if (community.creator_id === currentUser.id) {
-        avatarHtml += `<button id="changeCommunityAvatarBtn" class="btn-secondary" style="display:block; margin-top:8px;">Сменить аватар</button>`;
-    }
-    communityPostsList.innerHTML = `
-        <div class="card">
-            ${avatarHtml}
-            <h3>${escapeHtml(community.name)}</h3>
-            <p>${escapeHtml(community.description)}</p>
-            ${community.is_private ? '<p><i class="fas fa-lock"></i> Закрытое сообщество</p>' : ''}
-        </div>
-    `;
-    
-    for (const post of posts) {
-        const postDiv = document.createElement('div');
-        postDiv.className = 'card community-post-card';
-        const likeClass = post.liked_by_me ? 'liked' : '';
-        const likeIcon = post.liked_by_me ? 'fas fa-heart' : 'far fa-heart';
-        const isAuthor = post.user_id === currentUser.id;
-        let mediaHtml = '';
-        if (post.media) {
-            if (post.media.startsWith('data:image')) {
-                mediaHtml = `<div class="post-media"><img src="${post.media}" style="max-width:100%; border-radius:12px; margin-top:8px;"></div>`;
-            } else if (post.media.startsWith('data:video')) {
-                mediaHtml = `<div class="post-media"><video src="${post.media}" controls style="max-width:100%; border-radius:12px; margin-top:8px;"></video></div>`;
-            }
-        }
-        postDiv.innerHTML = `
-            <div class="post-header">
-                <img class="post-avatar" src="${post.avatar || '/default-avatar.png'}">
-                <div><b>${escapeHtml(post.fullname)}</b> <small>${new Date(post.created_at).toLocaleString()}</small></div>
-                ${isAuthor ? `<div style="margin-left:auto;">
-                    <button class="edit-comm-post-btn" data-id="${post.id}" data-content="${escapeHtml(post.content)}"><i class="fas fa-edit"></i></button>
-                    <button class="delete-comm-post-btn" data-id="${post.id}"><i class="fas fa-trash"></i></button>
-                </div>` : ''}
-            </div>
-            <div class="post-content">${escapeHtml(post.content)}</div>
-            ${mediaHtml}
-            <div class="post-actions">
-                <button class="action-btn comm-like-btn" data-id="${post.id}">
-                    <i class="${likeIcon}"></i> <span>${post.likes_count || 0}</span>
-                </button>
-                <button class="action-btn comm-comment-toggle" data-id="${post.id}">
-                    <i class="far fa-comment"></i> <span>Комментарии</span>
-                </button>
-            </div>
-            <div class="community-comments-section" id="comm-comments-${post.id}" style="display:none;"></div>
-        `;
-        communityPostsList.appendChild(postDiv);
-    }
-    
-    attachCommunityEvents();
-    
-    const changeAvatarBtn = document.getElementById('changeCommunityAvatarBtn');
-    if (changeAvatarBtn) {
-        changeAvatarBtn.addEventListener('click', async () => {
-            const fileInput = document.createElement('input');
-            fileInput.type = 'file';
-            fileInput.accept = 'image/*';
-            fileInput.onchange = async (e) => {
-                const file = e.target.files[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = async (ev) => {
-                    const base64 = ev.target.result;
-                    const res = await fetch(`/api/communities/${commId}/avatar`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ avatar: base64 })
-                    });
-                    if (res.ok) {
-                        alert('Аватар обновлён');
-                        await viewCommunity(commId);
-                    } else alert('Ошибка');
-                };
-                reader.readAsDataURL(file);
-            };
-            fileInput.click();
-        });
-    }
-}
-
-function attachCommunityEvents() {
-    document.querySelectorAll('.comm-like-btn').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const icon = btn.querySelector('i');
-            icon.classList.add('like-animation');
-            setTimeout(() => icon.classList.remove('like-animation'), 300);
-            const postId = btn.dataset.id;
-            await fetch(`/api/community-posts/${postId}/like`, { method: 'POST' });
-            await viewCommunity(currentCommunityId);
-        });
-    });
-    
-    document.querySelectorAll('.comm-comment-toggle').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const postId = btn.dataset.id;
-            const commentsDiv = document.getElementById(`comm-comments-${postId}`);
-            if (commentsDiv.style.display === 'none') {
-                const res = await fetch(`/api/community-posts/${postId}/comments`);
-                const comments = await res.json();
-                commentsDiv.innerHTML = comments.map(c => `
-                    <div class="comment-item">
-                        <img class="comment-avatar" src="${c.avatar || '/default-avatar.png'}">
-                        <div class="comment-text"><b>${escapeHtml(c.username)}</b> ${escapeHtml(c.content)}</div>
-                    </div>
-                `).join('') + `
-                    <form class="comm-comment-form" data-id="${postId}">
-                        <input type="text" placeholder="Написать комментарий..." class="comment-input" required>
-                        <button type="submit">Отправить</button>
-                    </form>
-                `;
-                commentsDiv.style.display = 'block';
-                commentsDiv.querySelector('form').addEventListener('submit', async (ev) => {
-                    ev.preventDefault();
-                    const inp = ev.target.querySelector('.comment-input');
-                    const content = inp.value.trim();
-                    if (!content) return;
-                    await fetch(`/api/community-posts/${postId}/comment`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ content })
-                    });
-                    await viewCommunity(currentCommunityId);
-                });
-            } else {
-                commentsDiv.style.display = 'none';
-            }
-        });
-    });
-    
-    document.querySelectorAll('.edit-comm-post-btn').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const postId = btn.dataset.id;
-            const oldContent = btn.dataset.content;
-            const newContent = prompt('Редактировать пост:', oldContent);
-            if (newContent && newContent.trim() !== oldContent) {
-                const res = await fetch(`/api/community-posts/${postId}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ content: newContent.trim(), media: null })
-                });
-                if (res.ok) await viewCommunity(currentCommunityId);
-                else alert('Ошибка');
-            }
-        });
-    });
-    
-    document.querySelectorAll('.delete-comm-post-btn').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const postId = btn.dataset.id;
-            if (confirm('Удалить пост?')) {
-                await fetch(`/api/community-posts/${postId}`, { method: 'DELETE' });
-                await viewCommunity(currentCommunityId);
-            }
-        });
-    });
-}
-
-if (publishCommunityPostBtn) {
-    publishCommunityPostBtn.addEventListener('click', async () => {
-        if (!currentCommunityId) return alert('Выберите сообщество');
-        const content = communityPostContent.value.trim();
-        if (!content && !currentCommunityPostMedia) return alert('Введите текст или прикрепите медиа');
-        const res = await fetch(`/api/communities/${currentCommunityId}/posts`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content: content || '', media: currentCommunityPostMedia || null })
-        });
-        if (res.ok) {
-            communityPostContent.value = '';
-            currentCommunityPostMedia = null;
-            if (communityMediaPreview) communityMediaPreview.innerHTML = '';
-            if (communityMediaInput) communityMediaInput.value = '';
-            await viewCommunity(currentCommunityId);
-        } else alert('Ошибка');
-    });
-}
-
-backToCommunitiesBtn.addEventListener('click', () => {
-    selectedCommunityView.style.display = 'none';
-    document.getElementById('communitiesContainer').style.display = 'block';
-    currentCommunityId = null;
-});
-
-if (attachCommunityMediaBtn && communityMediaInput) {
-    attachCommunityMediaBtn.addEventListener('click', () => communityMediaInput.click());
-    communityMediaInput.addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            const base64 = await fileToBase64(file);
-            currentCommunityPostMedia = base64;
-            if (file.type.startsWith('image/')) {
-                communityMediaPreview.innerHTML = `<img src="${base64}" style="max-width:100%; max-height:200px; border-radius:12px;">`;
-            } else if (file.type.startsWith('video/')) {
-                communityMediaPreview.innerHTML = `<video src="${base64}" controls style="max-width:100%; max-height:200px; border-radius:12px;"></video>`;
-            }
-        }
-    });
-}
-
-// ========== ЛИЧНЫЕ СООБЩЕНИЯ ==========
-
-async function loadDialogs() {
-    const res = await fetch('/api/messages/dialogs');
-    const dialogs = await res.json();
-    if (!dialogsListEl) return;
-    dialogsListEl.innerHTML = dialogs.map(d => `
-        <div class="dialog-item" data-userid="${d.id}">
-            <img src="${d.avatar || '/default-avatar.png'}" style="width:40px;height:40px;border-radius:50%;">
-            <div><b>${escapeHtml(d.fullname)}</b> (@${escapeHtml(d.username)})<br>
-            <small>${escapeHtml((d.last_message || '').substring(0, 50))}</small>
-            ${d.unread > 0 ? `<span class="unread-badge">${d.unread}</span>` : ''}
-            </div>
-        </div>
-    `).join('');
-    document.querySelectorAll('.dialog-item').forEach(el => {
-        el.addEventListener('click', () => openChat(el.dataset.userid));
-    });
-}
-
-async function openChat(userId) {
-    currentChatUserId = userId;
-    // Получаем информацию о собеседнике для отображения имени
-    const userRes = await fetch(`/api/profile/${userId}`);
-    const userInfo = await userRes.json();
-    const chatUserNameSpan = document.getElementById('chatUserName');
-    if (chatUserNameSpan) chatUserNameSpan.innerText = userInfo.fullname;
-    
-    const res = await fetch(`/api/messages/${userId}`);
-    const messages = await res.json();
-    chatMessagesDiv.innerHTML = messages.map(m => `
-        <div class="message ${m.from_user_id == currentUser.id ? 'outgoing' : 'incoming'}">
-            <strong>${escapeHtml(m.from_fullname)}</strong>: ${escapeHtml(m.content)}<br>
-            <small>${new Date(m.created_at).toLocaleString()}</small>
-        </div>
-    `).join('');
-    chatForm.style.display = 'flex';
-    chatMessagesDiv.scrollTop = chatMessagesDiv.scrollHeight;
-    await loadDialogs();
-}
-
-sendMessageBtn.addEventListener('click', async () => {
-    if (!currentChatUserId) return;
-    const content = messageInput.value.trim();
-    if (!content) return;
-    const res = await fetch('/api/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to_user_id: currentChatUserId, content })
-    });
-    if (res.ok) {
-        messageInput.value = '';
-        await openChat(currentChatUserId);
-        await loadDialogs();
-        await loadQuickDialogs();
-    } else alert('Ошибка отправки');
-});
-
-// ========== БЫСТРЫЕ ПАНЕЛИ ==========
-
-async function loadQuickDialogs() {
-    const res = await fetch('/api/messages/dialogs');
-    const dialogs = await res.json();
-    if (!quickDialogsDiv) return;
-    quickDialogsDiv.innerHTML = dialogs.slice(0,5).map(d => `
-        <div class="quick-dialog-item" data-userid="${d.id}">
-            <img src="${d.avatar || '/default-avatar.png'}" style="width:32px;border-radius:50%;">
-            <div>${escapeHtml(d.fullname)}</div>
-        </div>
-    `).join('');
-    document.querySelectorAll('.quick-dialog-item').forEach(el => {
-        el.addEventListener('click', () => {
-            document.querySelector('.tab-btn[data-tab="messages"]').click();
-            openChat(el.dataset.userid);
-        });
-    });
-}
-
-async function loadQuickCommunities() {
-    const res = await fetch('/api/quick/communities');
-    const communities = await res.json();
-    if (!quickCommunitiesDiv) return;
-    quickCommunitiesDiv.innerHTML = communities.map(c => `
-        <div class="quick-community-item" data-id="${c.id}">
-            <img src="${c.avatar}" style="width:32px;border-radius:50%;">
-            <div>${escapeHtml(c.name)}</div>
-        </div>
-    `).join('');
-    document.querySelectorAll('.quick-community-item').forEach(el => {
-        el.addEventListener('click', () => {
-            document.querySelector('.tab-btn[data-tab="communities"]').click();
-            viewCommunity(el.dataset.id);
-        });
-    });
-}
-
-async function loadTrending() {
-    const res = await fetch('/api/trending');
-    const posts = await res.json();
-    if (!trendingPostsDiv) return;
-    trendingPostsDiv.innerHTML = posts.map(p => `
-        <div class="trending-post-item" style="padding:8px 0; border-bottom:1px solid var(--border-color);">
-            <b>${escapeHtml(p.fullname)}</b><br>
-            ${escapeHtml(p.content.substring(0, 80))}...<br>
-            ❤️ ${p.likes_count} лайков
-        </div>
-    `).join('');
-}
-
-// ========== ВИДЕОЗВОНКИ (WebRTC) ==========
-
-if (startCallBtn) {
-    startCallBtn.addEventListener('click', () => {
-        if (currentChatUserId) {
-            startCall(currentChatUserId, false);
-        }
-    });
-}
-
-if (hangupCallBtn) {
-    hangupCallBtn.addEventListener('click', endCall);
-}
-
-async function startCall(targetUserId, isAnswer = false, offer = null) {
-    currentCallUserId = targetUserId;
-    try {
-        // Запрашиваем доступ к камере и микрофону
-        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        if (localVideo) localVideo.srcObject = localStream;
-        
-        peerConnection = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-        
-        localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
-        
-        peerConnection.ontrack = (event) => {
-            if (remoteVideo) remoteVideo.srcObject = event.streams[0];
-        };
-        
-        peerConnection.onicecandidate = (event) => {
-            if (event.candidate) {
-                socket.emit('ice_candidate', { to: targetUserId, candidate: event.candidate });
-            }
-        };
-        
-        if (isAnswer && offer) {
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
-            const answer = await peerConnection.createAnswer();
-            await peerConnection.setLocalDescription(answer);
-            socket.emit('call_answer', { from: currentUser.id, to: targetUserId, answer });
-        } else {
-            const offer = await peerConnection.createOffer();
-            await peerConnection.setLocalDescription(offer);
-            socket.emit('call_user', { from: currentUser.id, to: targetUserId, offer });
-        }
-        
-        // Показываем модальное окно звонка
-        if (callModal) callModal.style.display = 'flex';
-        // Устанавливаем имя собеседника в модалке
-        if (callWithName && currentChatUserId) {
-            const userRes = await fetch(`/api/profile/${targetUserId}`);
-            const userInfo = await userRes.json();
-            callWithName.innerText = `Звонок с ${userInfo.fullname}`;
-        }
-    } catch (err) {
-        console.error('Ошибка звонка:', err);
-        alert('Не удалось получить доступ к камере/микрофону или установить соединение');
-        endCall();
-    }
-}
-
-function endCall() {
-    if (localStream) {
-        localStream.getTracks().forEach(track => track.stop());
-        localStream = null;
-    }
-    if (peerConnection) {
-        peerConnection.close();
-        peerConnection = null;
-    }
-    if (localVideo) localVideo.srcObject = null;
-    if (remoteVideo) remoteVideo.srcObject = null;
-    if (callModal) callModal.style.display = 'none';
-    if (currentCallUserId) {
-        socket.emit('hangup', { to: currentCallUserId });
-        currentCallUserId = null;
-    }
-}
-
-// --- Старт приложения (проверка авторизации) ---
-(async () => {
-    const meRes = await fetch('/api/me');
-    if (meRes.ok) {
-        currentUser = await meRes.json();
-        await loadApp();
-    } else {
-        if (authPanel) authPanel.style.display = 'flex';
-        if (mainApp) mainApp.style.display = 'none';
-    }
+(async function init() {
+  renderFree();
+  await refresh();
+  await loadCommands();
+  setInterval(refresh, 2000);
 })();
