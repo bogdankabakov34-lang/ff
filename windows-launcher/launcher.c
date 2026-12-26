@@ -60,32 +60,70 @@ static int write_embedded_script(const char *script_path) {
     return written == SCRIPT_LEN;
 }
 
+/* Проверяет, что кандидат — настоящий рабочий Python, а не заглушка WindowsApps
+   (Microsoft Store stub: файл есть, но мгновенно завершается/открывает Store)
+   и не "py launcher без установленного Python" (ошибка "No installed Python found"). */
+static int probe_python(const char *prefix) {
+    char cmd[4096];
+    char buf[256] = {0};
+    snprintf(cmd, sizeof(cmd), "%s --version", prefix);
+    FILE *f = _popen(cmd, "r");
+    if (!f) return 0;
+    char *line = fgets(buf, sizeof(buf), f);
+    int rc = _pclose(f);
+    return line && rc == 0 && strncmp(buf, "Python", 6) == 0;
+}
+
+static int try_prefix(const char *candidate, char *prefix, size_t prefix_size) {
+    if (probe_python(candidate)) {
+        snprintf(prefix, prefix_size, "%s", candidate);
+        return 1;
+    }
+    return 0;
+}
+
 static int find_existing_python(const char *base, char *prefix, size_t prefix_size) {
     char path[MAX_PATH * 2];
+    char cand[1024];
     DWORD n;
 
     /* 1) портативный Python рядом с программой (от прошлых запусков) */
     snprintf(path, sizeof(path), "%s\\python\\python.exe", base);
-    if (file_exists(path)) { snprintf(prefix, prefix_size, "\"%s\"", path); return 1; }
+    if (file_exists(path)) {
+        snprintf(cand, sizeof(cand), "\"%s\"", path);
+        if (try_prefix(cand, prefix, prefix_size)) return 1;
+    }
 
-    /* 2) официальный py launcher */
+    /* 2) официальный py launcher (только если за ним есть настоящий Python) */
     n = SearchPathA(NULL, "py.exe", NULL, (DWORD)sizeof(path), path, NULL);
-    if (n > 0 && n < sizeof(path)) { snprintf(prefix, prefix_size, "\"%s\" -3", path); return 1; }
+    if (n > 0 && n < sizeof(path) && !strstr(path, "WindowsApps")) {
+        snprintf(cand, sizeof(cand), "\"%s\" -3", path);
+        if (try_prefix(cand, prefix, prefix_size)) return 1;
+    }
 
-    /* 3) python.exe в PATH */
-    n = SearchPathA(NULL, "python.exe", NULL, (DWORD)sizeof(path), path, NULL);
-    if (n > 0 && n < sizeof(path)) { snprintf(prefix, prefix_size, "\"%s\"", path); return 1; }
-
-    /* 4) обычная установка python.org (текущий пользователь и все пользователи) */
+    /* 3) обычная установка python.org (текущий пользователь и все пользователи) */
     static const int versions[] = {313, 312, 311, 310, 309};
     const char *local = getenv("LOCALAPPDATA");
     for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
         if (local && *local) {
             snprintf(path, sizeof(path), "%s\\Programs\\Python\\Python%d\\python.exe", local, versions[i]);
-            if (file_exists(path)) { snprintf(prefix, prefix_size, "\"%s\"", path); return 1; }
+            if (file_exists(path)) {
+                snprintf(cand, sizeof(cand), "\"%s\"", path);
+                if (try_prefix(cand, prefix, prefix_size)) return 1;
+            }
         }
         snprintf(path, sizeof(path), "C:\\Python%d\\python.exe", versions[i]);
-        if (file_exists(path)) { snprintf(prefix, prefix_size, "\"%s\"", path); return 1; }
+        if (file_exists(path)) {
+            snprintf(cand, sizeof(cand), "\"%s\"", path);
+            if (try_prefix(cand, prefix, prefix_size)) return 1;
+        }
+    }
+
+    /* 4) python.exe в PATH — последним и только настоящий (не Store-заглушка) */
+    n = SearchPathA(NULL, "python.exe", NULL, (DWORD)sizeof(path), path, NULL);
+    if (n > 0 && n < sizeof(path) && !strstr(path, "WindowsApps")) {
+        snprintf(cand, sizeof(cand), "\"%s\"", path);
+        if (try_prefix(cand, prefix, prefix_size)) return 1;
     }
     return 0;
 }
@@ -144,12 +182,24 @@ int main(int argc, char **argv) {
     }
     printf("Using Python: %s\n\n", prefix);
 
+    int no_pause = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--no-pause") == 0) no_pause = 1;
+    }
     snprintf(cmd, sizeof(cmd), "%s \"%s\"", prefix, script);
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--no-pause") == 0) continue; /* служебный флаг лаунчера, не программы */
         strncat(cmd, " \"", sizeof(cmd) - strlen(cmd) - 1);
         strncat(cmd, argv[i], sizeof(cmd) - strlen(cmd) - 1);
         strncat(cmd, "\"", sizeof(cmd) - strlen(cmd) - 1);
     }
     int rc = system(cmd);
+    if (rc != 0) {
+        printf("\nProgram exited with code %d.\n", rc);
+        printf("Screenshot this window if it happens again and send it.\n");
+    }
+    /* При двойном клике консоль иначе закрывается сразу — ошибка не видна.
+       Пауза оставляет окно открытым; автоматике — флаг --no-pause. */
+    if (!no_pause) system("pause");
     return rc == -1 ? 1 : rc;
 }
