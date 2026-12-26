@@ -7,6 +7,17 @@
 > Демо-GRAM — не монеты, и кнопка «вывод демо» создаёт лишь тестовую заявку. Настоящие GRAM начисляет только пул/гивер,
 > когда на вашем GPU реально работает майнер InfinityTON (lolMiner: Ethash/Etchash/KawPoW/kHeavyHash конвертируются пулом в GRAM). Исходный PoW-майнинг GRM на гиверах завершён 30.09.2024 (остаток сожжён). Панель не гарантирует доход: курс конвертации пула и цена GRM меняются, доход может быть нулевым.
 
+## ⚡ Одна программа на всё: GRAM-Miner-OneClick.py
+
+```bash
+python3 GRAM-Miner-OneClick.py     # Windows: двойной клик по run-gram-miner.bat
+```
+
+Вводит только публичный TON-адрес (seed-фразу программа специально отклоняет), а дальше всё сама:
+скачивает lolMiner 1.98a с GitHub, определяет GPU, запускает майнер InfinityTON (Ethash → GRAM)
+на ваш username из бота @infiniteTON_bot (один раз, сохраняется), открывает панель http://127.0.0.1:3000.
+Конфиг и кэш майнера — в `~/.gram-miner/`. Флаги: `--wallet`, `--pool-user`, `--algo`, `--install-only`, `--check`, `--miner-cmd`.
+
 ## Быстрый старт (демо, без железа)
 
 ```bash
@@ -107,6 +118,8 @@ server.js              # бэкенд без зависимостей (Node http
 public/                # фронтенд: index.html, style.css, app.js
 agent/miner-agent.py   # агент для GPU-сервера (запуск майнера + статистика по HTTP)
 agent/setup-and-mine.sh# авто-установка lolMiner и запуск майнинга InfinityTON одной командой
+GRAM-Miner-OneClick.py # ОДНА ПРОГРАММА: установка всего + майнер + панель на :3000
+run-gram-miner.bat       # Windows-лаунчер в два клика
 data/store.json        # создаётся при первом запуске (игнорируется git)
 ```
 
