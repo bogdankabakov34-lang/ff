@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 
 # ---- Коды кнопок Android (KEYCODE_*) ----
@@ -77,16 +78,52 @@ LG_KEYS = {
 }
 
 
+def _base_dir():
+    """Папка с ресурсами: в exe — распакованная папка PyInstaller, иначе папка файла."""
+    if getattr(sys, "frozen", False):
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+# Где лежат встроенные инструменты относительно папки tools/.
+_BUNDLED = {
+    "adb": os.path.join("platform-tools", "adb"),
+    "scrcpy": os.path.join("scrcpy", "scrcpy"),
+}
+
+
+def bundled_tool(name):
+    """Путь к инструменту, встроенному в exe/папку проекта (или None)."""
+    rel = _BUNDLED.get(name)
+    if not rel:
+        return None
+    suffix = ".exe" if os.name == "nt" else ""
+    path = os.path.join(_base_dir(), "tools", rel + suffix)
+    return path if os.path.isfile(path) else None
+
+
+def find_tool(name):
+    """Сначала встроенная версия, потом системный PATH."""
+    return bundled_tool(name) or shutil.which(name)
+
+
+def quiet_kwargs():
+    """Не показывать окно консоли для вызовов adb (важно для exe без консоли)."""
+    if os.name == "nt":
+        return {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
+    return {}
+
+
 def find_executable(name):
-    return shutil.which(name)
+    return find_tool(name)
 
 
 def adb_available():
-    return find_executable("adb") is not None
+    return find_tool("adb") is not None
 
 
 def scrcpy_available():
-    return find_executable("scrcpy") is not None
+    return find_tool("scrcpy") is not None
 
 
 class AdbRemote:
@@ -98,11 +135,11 @@ class AdbRemote:
         self.connected = False
 
     def _adb(self, *args, timeout=10):
-        adb = find_executable("adb")
+        adb = find_tool("adb")
         if not adb:
             raise RuntimeError("adb не найден. Установите Android SDK Platform-Tools.")
         cmd = [adb, *args]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **quiet_kwargs())
 
     def connect(self):
         if not adb_available():

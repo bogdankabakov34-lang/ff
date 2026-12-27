@@ -3,3 +3,6 @@ build/
 dist/
 *.spec
 __pycache__/
+
+# Инструменты, скачиваемые для сборки exe (adb, scrcpy)
+tv-control/tools/

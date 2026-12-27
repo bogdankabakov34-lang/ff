@@ -11,20 +11,23 @@ on:
       - ".github/workflows/build-exe.yml"
   workflow_dispatch:
 
-env:
-  # UTF-8 для вывода Python (иначе кириллица в pipe на Windows ломает скрипты)
-  PYTHONUTF8: "1"
-  PYTHONIOENCODING: "utf-8"
-
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # UTF-8 для вывода Python (иначе кириллица в pipe на Windows ломает скрипты)
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Download adb and scrcpy
+        working-directory: tv-control
+        run: python fetch_tools.py
 
       - name: Build tv_control.exe
         working-directory: tv-control
@@ -34,10 +37,13 @@ jobs:
         working-directory: hdmi-viewer
         run: python build_exe.py
 
-      - name: Smoke test (--help)
+      - name: Smoke test
         shell: bash
         run: |
-          ./tv-control/dist/tv_control.exe --help
+          ./tv-control/dist/tv_control.exe --version
+          ./tv-control/dist/tv_control.exe --selftest selftest.txt || true
+          cat selftest.txt
+          grep -q "RESULT 0" selftest.txt
           ./hdmi-viewer/dist/hdmi_viewer.exe --help
 
       - uses: actions/upload-artifact@v4
