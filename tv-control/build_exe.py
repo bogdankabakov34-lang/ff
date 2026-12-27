@@ -14,6 +14,13 @@ import os
 import subprocess
 import sys
 
+# Вывод в UTF-8 даже когда stdout перенаправлен (иначе на Windows падает на кириллице).
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 

@@ -11,6 +11,11 @@ on:
       - ".github/workflows/build-exe.yml"
   workflow_dispatch:
 
+env:
+  # UTF-8 для вывода Python (иначе кириллица в pipe на Windows ломает скрипты)
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 jobs:
   build:
     runs-on: windows-latest
