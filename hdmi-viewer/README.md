@@ -80,3 +80,18 @@ HDMI передаёт и видео, и аудио, но OpenCV захватыв
 - `hdmi_viewer.py` — основная программа
 - `requirements.txt` — зависимости Python
 - `run.sh` / `run.bat` — ярлыки запуска
+
+## Сборка в exe (Windows)
+
+Артефакт `hdmi_viewer.exe` собирается в GitHub Actions (workflow
+`.github/workflows/build-exe.yml`, артефакт `windows-exe`).
+
+Собрать самому на Windows:
+
+```bat
+cd hdmi-viewer
+python build_exe.py
+```
+
+Результат: `dist\hdmi_viewer.exe`. Для работы всё равно нужна карта захвата
+(или другое устройство, которое отдаёт видео в систему как камера).

@@ -86,8 +86,26 @@ python3 tv_control.py --host 0.0.0.0    # слушать на всех инте�
 - **Страница не открывается** — программа слушает `127.0.0.1:8765`; откройте
   этот адрес вручную. Если запускали с `--host 0.0.0.0`, проверьте файрвол.
 
+## Сборка в exe (Windows)
+
+Готовый файл `tv_control.exe` собирается автоматически в GitHub Actions
+(workflow `.github/workflows/build-exe.yml`). Скачать: вкладка **Actions** →
+последний запуск **Build Windows EXE** → раздел **Artifacts** → `windows-exe`.
+
+Собрать самому на Windows:
+
+```bat
+cd tv-control
+python build_exe.py
+```
+
+Результат: `dist\tv_control.exe` — один файл, запускается двойным кликом
+(откроется консоль и браузер с интерфейсом). `adb` и `scrcpy` в exe не входят:
+положите их рядом с exe или добавьте в `PATH`.
+
 ## Файлы
 
+- `build_exe.py` — сборка exe через PyInstaller
 - `tv_control.py` — сервер + веб-интерфейс + запуск scrcpy
 - `discovery.py` — поиск устройств (SSDP + mDNS)
 - `remotes.py` — пульты (adb, Samsung, LG)
