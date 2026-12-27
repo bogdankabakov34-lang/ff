@@ -33,7 +33,14 @@ from urllib.parse import urlparse
 import discovery
 import remotes
 
-WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+def _app_dir():
+    """Папка с ресурсами: при сборке PyInstaller — распакованная временная папка."""
+    if getattr(sys, "frozen", False):
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+WEB_DIR = os.path.join(_app_dir(), "web")
 
 # Активное подключение к пульту (один девайс одновременно).
 _state = {

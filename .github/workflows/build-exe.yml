@@ -1,0 +1,44 @@
+name: Build Windows EXE
+
+# Собирает tv_control.exe и hdmi_viewer.exe на Windows-раннере.
+# Готовые файлы — в артефактах запуска (Actions → Build Windows EXE → Artifacts).
+
+on:
+  push:
+    paths:
+      - "tv-control/**"
+      - "hdmi-viewer/**"
+      - ".github/workflows/build-exe.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build tv_control.exe
+        working-directory: tv-control
+        run: python build_exe.py
+
+      - name: Build hdmi_viewer.exe
+        working-directory: hdmi-viewer
+        run: python build_exe.py
+
+      - name: Smoke test (--help)
+        shell: bash
+        run: |
+          ./tv-control/dist/tv_control.exe --help
+          ./hdmi-viewer/dist/hdmi_viewer.exe --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: |
+            tv-control/dist/tv_control.exe
+            hdmi-viewer/dist/hdmi_viewer.exe
+          if-no-files-found: error
