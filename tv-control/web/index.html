@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Управление ТВ-приставкой</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #14161a; color: #e8eaed;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #9aa0a6; font-size: 13px; margin-bottom: 20px; }
+  .panel {
+    background: #1e2126; border: 1px solid #2c3138; border-radius: 12px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  button {
+    font: inherit; color: #e8eaed; background: #2c3138;
+    border: 1px solid #3c424b; border-radius: 8px;
+    padding: 8px 14px; cursor: pointer;
+  }
+  button:hover { background: #383f48; }
+  button.primary { background: #2b6cb0; border-color: #2b6cb0; }
+  button.primary:hover { background: #3182ce; }
+  button:disabled { opacity: .5; cursor: default; }
+  .devices { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .device {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; border: 1px solid #2c3138; border-radius: 8px;
+    background: #1a1d22; cursor: pointer;
+  }
+  .device:hover { border-color: #4a5568; }
+  .device.selected { border-color: #2b6cb0; background: #1c2733; }
+  .badge {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+    padding: 2px 8px; border-radius: 999px; background: #2c3138; color: #9aa0a6;
+  }
+  .badge.android { background: #1f3b2a; color: #68d391; }
+  .badge.samsung { background: #1a2f4a; color: #63b3ed; }
+  .badge.lg { background: #3b1f2e; color: #f687b3; }
+  .badge.apple { background: #333; color: #ddd; }
+  .meta { color: #9aa0a6; font-size: 12px; }
+  .remote { display: grid; grid-template-columns: repeat(3, 72px); gap: 10px; justify-content: center; margin: 18px 0; }
+  .remote button { height: 56px; font-size: 20px; }
+  .remote .ok { background: #2b6cb0; border-color: #2b6cb0; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .status { font-size: 13px; color: #9aa0a6; margin-top: 8px; min-height: 18px; }
+  .status.ok { color: #68d391; }
+  .status.err { color: #fc8181; }
+  .hidden { display: none; }
+  .hint { font-size: 12px; color: #9aa0a6; line-height: 1.5; }
+  kbd { background: #2c3138; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+</style>
+</head>
+<body>
+  <h1>Управление ТВ-приставкой</h1>
+  <div class="sub">Программа ищет ТВ и приставки в локальной сети и даёт пульт + показ экрана (для Android TV).</div>
+
+  <div class="panel">
+    <div class="row">
+      <button class="primary" id="scanBtn">Найти устройства</button>
+      <button id="toolsBtn">Проверить инструменты</button>
+    </div>
+    <div class="status" id="scanStatus"></div>
+    <div class="devices" id="devices"></div>
+    <div class="hint" id="toolsInfo" style="margin-top:10px"></div>
+  </div>
+
+  <div class="panel hidden" id="remotePanel">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div>
+        <strong id="devName">—</strong>
+        <div class="meta" id="devMeta"></div>
+      </div>
+      <div class="row" style="margin:0">
+        <button id="connectBtn">Подключить</button>
+        <button id="scrcpyBtn" class="hidden">Открыть экран (scrcpy)</button>
+        <button id="disconnectBtn" class="hidden">Отключить</button>
+      </div>
+    </div>
+    <div class="status" id="connStatus"></div>
+
+    <div class="remote" id="remote">
+      <span></span><button data-key="up">↑</button><span></span>
+      <button data-key="left">←</button>
+      <button class="ok" data-key="ok">OK</button>
+      <button data-key="right">→</button>
+      <span></span><button data-key="down">↓</button><span></span>
+    </div>
+    <div class="row" style="justify-content:center">
+      <button data-key="back">Назад</button>
+      <button data-key="home">Домой</button>
+      <button data-key="menu">Меню</button>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:8px">
+      <button data-key="volume_up">Громкость +</button>
+      <button data-key="volume_down">Громкость −</button>
+      <button data-key="mute">Без звука</button>
+    </div>
+    <div class="row" style="justify-content:center;margin-top:8px">
+      <button data-key="play_pause">▶ / ⏸</button>
+      <button data-key="stop">Стоп</button>
+      <button data-key="power">Питание</button>
+    </div>
+    <div class="hint" style="text-align:center;margin-top:10px">
+      Кнопки пульта работают после «Подключить». Для Android TV кнопки <kbd>Enter</kbd>, стрелки и
+      <kbd>Пробел</kbd> тоже управляют приставкой, если открыт экран scrcpy.
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="hint" id="info">
+      <b>Как это работает:</b> управление идёт по локальной сети. Экран приставки
+      можно вывести в отдельное окно только для Android TV / Fire TV (через scrcpy).
+      Для Samsung и LG доступен пульт. Если устройство не находится — проверьте,
+      что приставка и компьютер в одной сети (Wi-Fi/роутер), и включите отладку
+      (Android TV: «Настройки → Система → Для разработчиков → Отладка по USB/сети»).
+    </div>
+  </div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let selected = null;
+let connected = false;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  return r.json();
+}
+
+$('scanBtn').onclick = async () => {
+  $('scanStatus').textContent = 'Сканирую сеть…';
+  $('scanStatus').className = 'status';
+  $('devices').innerHTML = '';
+  try {
+    const data = await api('/api/scan', { method: 'POST' });
+    const list = data.devices || [];
+    if (!list.length) {
+      $('scanStatus').textContent = 'Устройства не найдены. Проверьте сеть и включение отладки.';
+      $('scanStatus').className = 'status err';
+      return;
+    }
+    $('scanStatus').textContent = `Найдено устройств: ${list.length}`;
+    $('scanStatus').className = 'status ok';
+    for (const d of list) {
+      const el = document.createElement('div');
+      el.className = 'device';
+      const name = d.friendly_name || d.model || d.name || d.ip;
+      const type = d.type || 'unknown';
+      el.innerHTML = `<span class="badge ${type}">${type}</span>
+        <span>${name}</span>
+        <span class="meta">${d.ip}${d.port ? ':' + d.port : ''}</span>`;
+      el.onclick = () => selectDevice(d, el);
+      $('devices').appendChild(el);
+    }
+  } catch (e) {
+    $('scanStatus').textContent = 'Ошибка сканирования: ' + e;
+    $('scanStatus').className = 'status err';
+  }
+};
+
+function selectDevice(d, el) {
+  document.querySelectorAll('.device').forEach(x => x.classList.remove('selected'));
+  el.classList.add('selected');
+  selected = d;
+  connected = false;
+  $('remotePanel').classList.remove('hidden');
+  $('devName').textContent = d.friendly_name || d.model || d.name || d.ip;
+  $('devMeta').textContent = `${d.ip} · ${d.type || 'unknown'}`;
+  const supported = ['android', 'samsung', 'lg'].includes(d.type || '');
+  if (supported) {
+    $('connStatus').textContent = 'Не подключено';
+    $('connStatus').className = 'status';
+  } else {
+    $('connStatus').textContent = 'Этому типу устройства управление не поддерживается (доступны: Android TV, Samsung, LG).';
+    $('connStatus').className = 'status err';
+  }
+  $('scrcpyBtn').classList.toggle('hidden', (d.type || '') !== 'android');
+  $('connectBtn').classList.toggle('hidden', !supported);
+  $('disconnectBtn').classList.add('hidden');
+}
+
+$('connectBtn').onclick = async () => {
+  if (!selected) return;
+  $('connStatus').textContent = 'Подключаюсь…';
+  try {
+    const r = await api('/api/connect', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ ip: selected.ip, type: selected.type }),
+    });
+    if (r.ok) {
+      connected = true;
+      $('connStatus').textContent = 'Подключено: ' + selected.ip;
+      $('connStatus').className = 'status ok';
+      $('disconnectBtn').classList.remove('hidden');
+      $('connectBtn').classList.add('hidden');
+    } else {
+      $('connStatus').textContent = 'Ошибка: ' + (r.error || 'не удалось');
+      $('connStatus').className = 'status err';
+    }
+  } catch (e) {
+    $('connStatus').textContent = 'Ошибка: ' + e;
+    $('connStatus').className = 'status err';
+  }
+};
+
+$('disconnectBtn').onclick = async () => {
+  await api('/api/disconnect', { method: 'POST' });
+  connected = false;
+  $('connStatus').textContent = 'Отключено';
+  $('connStatus').className = 'status';
+  $('connectBtn').classList.remove('hidden');
+  $('disconnectBtn').classList.add('hidden');
+};
+
+document.querySelectorAll('#remote button[data-key], .row button[data-key]').forEach(btn => {
+  btn.onclick = async () => {
+    if (!connected || !selected) {
+      $('connStatus').textContent = 'Сначала нажмите «Подключить»';
+      $('connStatus').className = 'status err';
+      return;
+    }
+    const key = btn.dataset.key;
+    const r = await api('/api/key', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ ip: selected.ip, type: selected.type, key }),
+    });
+    if (!r.ok) {
+      $('connStatus').textContent = 'Ошибка кнопки: ' + (r.error || '');
+      $('connStatus').className = 'status err';
+    }
+  };
+});
+
+$('scrcpyBtn').onclick = async () => {
+  if (!selected) return;
+  const r = await api('/api/scrcpy', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ ip: selected.ip }),
+  });
+  $('connStatus').textContent = r.ok
+    ? 'Запускаю scrcpy в отдельном окне…'
+    : 'Ошибка: ' + (r.error || '');
+  $('connStatus').className = r.ok ? 'status ok' : 'status err';
+};
+
+$('toolsBtn').onclick = async () => {
+  const r = await api('/api/tools');
+  $('toolsInfo').innerHTML =
+    `adb: <b>${r.adb ? 'найден' : 'не найден'}</b> · scrcpy: <b>${r.scrcpy ? 'найден' : 'не найден'}</b>` +
+    (r.adb_path ? `<br>adb: ${r.adb_path}` : '') +
+    (r.scrcpy_path ? `<br>scrcpy: ${r.scrcpy_path}` : '');
+};
+
+// Управление с клавиатуры (когда выбрано устройство и есть подключение).
+document.addEventListener('keydown', (e) => {
+  if (!connected || !selected) return;
+  const map = {
+    ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+    Enter: 'ok', Backspace: 'back', Escape: 'home', Home: 'home',
+    ' ': 'play_pause', '+': 'volume_up', '=': 'volume_up',
+    '-': 'volume_down', m: 'mute', M: 'mute', p: 'power',
+  };
+  const key = map[e.key];
+  if (!key) return;
+  e.preventDefault();
+  api('/api/key', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ ip: selected.ip, type: selected.type, key }),
+  }).then((r) => {
+    if (!r.ok) {
+      $('connStatus').textContent = 'Ошибка кнопки: ' + (r.error || '');
+      $('connStatus').className = 'status err';
+    }
+  });
+});
+</script>
+</body>
+</html>
